@@ -58,7 +58,8 @@ class Workouts(private val app: SpotterApp) {
     suspend fun setDone(s: SetEntry, done: Boolean): String? {
         dao.update(s.copy(done = done, at = if (done) System.currentTimeMillis() else 0))
         if (!done) { app.rest.stop(); Notify.cancelRest(app); return null }
-        val e = app.catalog.ex(s.exerciseId) ?: return null; val all = dao.sets(s.sessionId); val next = all.firstOrNull { !it.done && it.id != s.id }
+        val e = app.catalog.ex(s.exerciseId) ?: return null; val all = dao.sets(s.sessionId); val open = all.filter { !it.done && it.id != s.id }; val here = all.indexOfFirst { it.id == s.id }
+        val next = open.firstOrNull { all.indexOf(it) > here } ?: open.firstOrNull() // first what comes after this set, then what was skipped before
         if (next != null && e.rest > 0) { val name = app.catalog.ex(next.exerciseId)?.let(app.catalog::title).orEmpty(); app.rest.start(e.rest, name); Notify.startRest(app, e.rest, name) } else { app.rest.stop(); Notify.cancelRest(app) }
         if (!e.usesWeight || s.weightKg <= 0f) return null
         val best = dao.bestWeight(e.id, s.sessionId) ?: return null; val already = all.any { it.id != s.id && it.exerciseId == s.exerciseId && it.done && it.weightKg >= s.weightKg }

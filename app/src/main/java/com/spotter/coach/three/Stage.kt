@@ -9,6 +9,7 @@ import com.google.android.filament.android.DisplayHelper
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.gltfio.*
 import com.google.android.filament.utils.Utils
+import androidx.core.content.edit
 import com.spotter.coach.data.Equipment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -37,7 +40,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
         lateinit var renderer: Renderer; lateinit var scene: Scene; lateinit var view: View; lateinit var camera: Camera; lateinit var loader: AssetLoader; lateinit var resources: ResourceLoader
         lateinit var avatar: FilamentAsset; lateinit var joints: IntArray; lateinit var restT: Array<FloatArray>; var pelvis = 0
     }
-    private var gl: Gl? = null
+    private var gl: Gl? = null; private var width = 0; private var height = 0
     private var swap: SwapChain? = null; private var helper: UiHelper? = null; private var display: DisplayHelper? = null; private var target: TextureView? = null
     private var machine: FilamentAsset? = null; private var machineId = ""; private var nodes = IntArray(0); private var rest = arrayOf<FloatArray>()
     private var clip: Clip? = null; private var personShown = false; private var current: Scene3D? = null; private var job: Job? = null
@@ -46,11 +49,24 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
 
     private suspend fun bytes(path: String): ByteBuffer = withContext(Dispatchers.IO) { context.assets.open(path).use { s -> val a = s.readBytes(); ByteBuffer.allocateDirect(a.size).order(ByteOrder.nativeOrder()).put(a).apply { flip() } } }
 
-    private suspend fun setup(): Gl? {
-        gl?.let { return it }
+    /** The view and the first scene both ask for the engine at the same time. The lock makes sure there is only one. */
+    private val lock = Mutex()
+    private suspend fun setup(): Gl? = lock.withLock { if (failed.value) null else gl ?: create() }
+
+    // A graphics driver problem ends the whole app and cannot be caught. So the stage leaves a mark before it starts and removes it
+    // after the first pictures. If the mark is still there next time, it uses the other graphics method, and after that still pictures.
+    private val memory = context.getSharedPreferences("stage", Context.MODE_PRIVATE); private var proven = false
+    /** This phone, Android version and app version have already shown 3D without a problem. */
+    private val phone = "${android.os.Build.FINGERPRINT.hashCode()}-${com.spotter.coach.BuildConfig.VERSION_CODE}"
+    private fun mark(on: Boolean) { memory.edit(commit = true) { putBoolean("starting", on) } }
+    fun tryAgain() { memory.edit(commit = true) { clear() }; failed.value = false; current?.let { val s = it; current = null; show(s) }; target?.let { val t = it; target = null; attach(t) } }
+
+    private suspend fun create(): Gl? {
+        if (memory.getBoolean("starting", false)) memory.edit(commit = true) { putInt("failures", memory.getInt("failures", 0) + 1); putBoolean("starting", false) }
+        val failures = memory.getInt("failures", 0); if (failures > 1) { failed.value = true; return null }
         return try {
-            Utils.init(); Gltfio.init()
-            val engine = Engine.Builder().backend(Engine.Backend.OPENGL).build(); val g = Gl(engine); val em = EntityManager.get()
+            Utils.init(); Gltfio.init(); proven = memory.getString("works", "") == phone; if (!proven) mark(true)
+            val engine = Engine.Builder().backend(if (failures == 0) Engine.Backend.OPENGL else Engine.Backend.VULKAN).build(); val g = Gl(engine); val em = EntityManager.get()
             g.renderer = engine.createRenderer(); g.scene = engine.createScene(); g.view = engine.createView(); g.camera = engine.createCamera(em.create()); g.camera.setExposure(1f)
             g.view.scene = g.scene; g.view.camera = g.camera; g.view.setShadowType(View.ShadowType.PCF)
             g.view.antiAliasing = View.AntiAliasing.FXAA; g.view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = true; sampleCount = 4 }
@@ -68,7 +84,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
             val tm = engine.transformManager; g.joints = IntArray(jointNames.size) { a.getFirstEntityByName(jointNames[it]) }; g.pelvis = jointNames.indexOf("pelvis")
             g.restT = Array(jointNames.size) { val f = FloatArray(16); tm.getTransform(tm.getInstance(g.joints[it]), f); floatArrayOf(f[12], f[13], f[14]) }
             gl = g; g
-        } catch (e: Throwable) { android.util.Log.e("Spotter3D", "3D is not available", e); failed.value = true; null }
+        } catch (e: Throwable) { android.util.Log.e("Spotter3D", "3D is not available", e); failed.value = true; mark(false); null }
     }
 
     /** A small, soft studio for reflections: bright above, darker below. */
@@ -76,7 +92,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
         val size = 16; val levels = 5; val tex = Texture.Builder().width(size).height(size).levels(levels).format(Texture.InternalFormat.R11F_G11F_B10F).sampler(Texture.Sampler.SAMPLER_CUBEMAP).build(engine)
         for (l in 0 until levels) {
             val s = size shr l; val b = ByteBuffer.allocateDirect(s * s * 6 * 12).order(ByteOrder.nativeOrder())
-            for (face in 0..5) for (y in 0 until s) for (x in 0 until s) { val v = 1 - 2 * (y + .5f) / s; val h = when (face) { 2 -> 1f; 3 -> -1f; else -> v * .7f }; val c = (.55f + .45f * h).coerceIn(.12f, 1f); b.putFloat(c); b.putFloat(c); b.putFloat(c * 1.02f) }
+            for (face in 0..5) for (y in 0 until s) for (x in 0 until s) { val v = 1 - 2 * (y + .5f) / s; val h = when (face) { 2 -> 1f; 3 -> -1f; else -> v * .7f }; val c = (.55f + .45f * h).coerceIn(.12f, 1f) * .34f; b.putFloat(c); b.putFloat(c); b.putFloat(c * 1.02f) }
             b.flip(); tex.setImage(engine, l, 0, 0, 0, s, s, 6, Texture.PixelBufferDescriptor(b, Texture.Format.RGB, Texture.Type.FLOAT))
         }
         return tex
@@ -96,10 +112,17 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
                 rest = Array(nodes.size) { FloatArray(16).also { f -> if (nodes[it] != 0) tm.getTransform(tm.getInstance(nodes[it]), f) } }
             }
             if (s.person != personShown) { if (s.person) g.scene.addEntities(g.avatar.entities) else g.scene.removeEntities(g.avatar.entities); personShown = s.person }
-            clip = c; time = 0f; if (first || !keepView) orbit.frame(s.lo, s.hi, aspect, s.zoom, s.yaw, first); ready.value = true
+            clip = c; time = 0f; if (first || !keepView) orbit.frame(s.lo, s.hi, aspect, s.zoom, s.yaw, first)
         }
     }
     fun reframe() { current?.let { orbit.frame(it.lo, it.hi, aspect, it.zoom, it.yaw, false) } }
+
+    /** Also called from the frame loop: the size message can arrive before the engine is ready. */
+    private fun resize(g: Gl, w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || (w == width && h == height)) return
+        width = w; height = h; g.view.viewport = Viewport(0, 0, w, h); aspect = w.toFloat() / h; g.camera.setProjection(Orbit.FOV, aspect.toDouble(), .1, 60.0, Camera.Fov.VERTICAL)
+        current?.let { orbit.frame(it.lo, it.hi, aspect, it.zoom, it.yaw, true) }
+    }
 
     fun attach(tv: TextureView) {
         target?.let { detach(it) }; target = tv
@@ -111,7 +134,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
                 renderCallback = object : UiHelper.RendererCallback {
                     override fun onNativeWindowChanged(surface: Surface) { swap?.let { g.engine.destroySwapChain(it) }; swap = g.engine.createSwapChain(surface, swapChainFlags); tv.display?.let { display?.attach(g.renderer, it) } }
                     override fun onDetachedFromSurface() { display?.detach(); swap?.let { g.engine.destroySwapChain(it); g.engine.flushAndWait() }; swap = null }
-                    override fun onResized(width: Int, height: Int) { if (width == 0 || height == 0) return; g.view.viewport = Viewport(0, 0, width, height); aspect = width.toFloat() / height; g.camera.setProjection(Orbit.FOV, aspect.toDouble(), .1, 60.0, Camera.Fov.VERTICAL); current?.let { orbit.frame(it.lo, it.hi, aspect, it.zoom, orbit.yaw, true) } }
+                    override fun onResized(width: Int, height: Int) = resize(g, width, height)
                 }
                 attachTo(tv)
             }
@@ -126,13 +149,25 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     fun pause() = stop()
     fun resume() { if (target != null && gl != null) start() }
 
+    /** Emulator builds only: switch parts of the renderer off with `adb shell settings put global spotter3d <bits>`. */
+    private var flags = -1; private var count = 0; private var shown = 0; private var keepSky: Skybox? = null; private var keepIbl: IndirectLight? = null; private var keepGrade: ColorGrading? = null
+    private fun tune(g: Gl) {
+        if (count++ % 20 != 0) return; val f = android.provider.Settings.Global.getInt(context.contentResolver, "spotter3d", 0); if (f == flags) return
+        if (flags < 0) { keepSky = g.scene.skybox; keepIbl = g.scene.indirectLight; keepGrade = g.view.colorGrading }; flags = f; fun on(b: Int) = f shr b and 1 == 1
+        g.view.isPostProcessingEnabled = !on(0); g.view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = !on(1); sampleCount = 4 }; g.view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = !on(2) }
+        g.scene.indirectLight = if (on(3)) null else keepIbl; g.view.colorGrading = if (on(4)) null else keepGrade; g.view.isShadowingEnabled = !on(5); g.scene.skybox = if (on(6)) null else keepSky
+        g.renderer.clearOptions = Renderer.ClearOptions().apply { clear = true; clearColor = if (on(7)) doubleArrayOf(1.0, 0.0, 0.0, 1.0) else doubleArrayOf(0.0, 0.0, 0.0, 1.0) }; g.view.antiAliasing = if (on(8)) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
+        android.util.Log.i("Spotter3D", "flags $f viewport ${g.view.viewport.width}x${g.view.viewport.height} drawn $shown eye ${orbit.eye.toList()}")
+    }
+
     private fun frame(now: Long) {
-        val g = gl ?: return; val sw = swap ?: return; val c = clip ?: return
+        val g = gl ?: return; target?.let { resize(g, it.width, it.height) }; val sw = swap ?: return; val c = clip ?: return
         val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(.1f); last = now
         if (scrub >= 0) time = scrub * c.seconds else if (playing) time += dt * speed
         orbit.step(dt); c.cursor(time, cur); pose(g, c); onFrame?.invoke(c.phaseAt(cur), c.breathAt(cur))
         val e = orbit.eye; g.camera.lookAt(e[0].toDouble(), e[1].toDouble(), e[2].toDouble(), orbit.cx.toDouble(), orbit.cy.toDouble(), orbit.cz.toDouble(), 0.0, 1.0, 0.0)
-        if (helper?.isReadyToRender == true && g.renderer.beginFrame(sw, now)) { g.renderer.render(g.view); g.renderer.endFrame() }
+        if (com.spotter.coach.BuildConfig.EMULATOR) tune(g)
+        if (helper?.isReadyToRender == true && g.renderer.beginFrame(sw, now)) { g.renderer.render(g.view); g.renderer.endFrame(); if (shown == 2) ready.value = true; if (++shown == 25 && !proven) { proven = true; memory.edit { putBoolean("starting", false); putString("works", phone) } } }
     }
     private fun pose(g: Gl, c: Clip) {
         val tm = g.engine.transformManager; tm.openLocalTransformTransaction()

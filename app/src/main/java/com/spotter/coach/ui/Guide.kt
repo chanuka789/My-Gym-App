@@ -141,12 +141,13 @@ private fun badText(b: String) = when (b) {
     LaunchedEffect(play, slow) { stage.playing = play; stage.speed = if (slow) .4f else 1f }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { stage.pause() }; LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { stage.resume() }
     Box(Modifier.fillMaxSize().background(Color(0xFFD1D2D4))) {
-        if (failed || !ready) Pic(still, null, Modifier.fillMaxSize(), ContentScale.Crop)
         if (!failed) AndroidView({ TextureView(it).also { tv -> stage.attach(tv); stage.onFrame = { _, b -> if (b != breath) breath = b; if (spotsNow.isNotEmpty()) tick++ } } }, Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onDoubleTap = { stage.reframe(); view = 0 }) }.pointerInput(Unit) { detectTransformGestures { _, pan, zoom, _ -> stage.orbit.drag(pan.x / density, pan.y / density); if (zoom != 1f) stage.orbit.pinch(zoom); view = -1 } }, onRelease = { stage.detach(it) })
+        if (failed || !ready) Pic(still, null, Modifier.fillMaxSize(), ContentScale.Crop) // until the first 3D pictures are drawn
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val w = constraints.maxWidth; val h = constraints.maxHeight
             if (ready) spots.forEachIndexed { i, s -> Box(Modifier.offset { tick; val p = stage.orbit.project(s.pos, w.toFloat() / h); if (p == null) IntOffset(-500, 0) else IntOffset((p.first * w).roundToInt() - 15.dp.roundToPx(), (p.second * h).roundToInt() - 15.dp.roundToPx()) }.size(30.dp).clip(CircleShape).background(Color(0xE6000000)).border(2.dp, Ink, CircleShape), Alignment.Center) { Txt("${i + 1}", T.tiny) } }
         }
+        if (failed) Row(Modifier.align(Alignment.Center).padding(24.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xCC101012)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Txt("3D could not start on this phone. This is a still picture.", T.small, modifier = Modifier.weight(1f)); Spacer(Modifier.width(12.dp)); SoftButton("Try again") { stage.tryAgain() } }
         val chip = badge ?: if (showBreath && breath < 2) (if (breath == 0) "Breathe out" else "Breathe in") else null
         if (chip != null) Box(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 14.dp).clip(CircleShape).background(if (badge == "Wrong") Color(0xFFD8232B) else Color(0xCC101012)).padding(horizontal = 16.dp, vertical = 9.dp)) { Txt(chip, T.strong) }
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).clip(CircleShape).background(Color(0xB3101012)).border(1.dp, Color(0x40FFFFFF), CircleShape).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {

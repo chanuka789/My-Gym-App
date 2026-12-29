@@ -52,6 +52,13 @@ class ScreensTest {
         fill(); rule.setContent { SpotterTheme { Root(app, MutableStateFlow(null)) } }; rule.waitUntil(8000) { rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty() }; shot("10_today")
         rule.onNodeWithText("Guide").performClick(); shot("11_guide"); rule.onNodeWithText("Progress").performClick(); shot("12_progress"); rule.onNodeWithText("Coach").performClick(); shot("13_coach_empty")
     }
+    @Test fun `detail screens close when a tab or notification is opened`() {
+        fill(1); val route = MutableStateFlow<String?>("exercise/plank"); rule.setContent { SpotterTheme { Root(app, route) } }
+        fun see(t: String) = try { rule.waitUntil(8000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() } } catch (e: ComposeTimeoutException) { shot("99_nav"); throw AssertionError("not on screen: $t") }
+        see("Start this exercise"); route.value = "today"; see("Quick start"); runBlocking { app.workouts.startWith(app.catalog.ex("plank")!!) }; route.value = "session"; see("Finish"); rule.onNodeWithContentDescription("Back").performClick(); see("Workout running")
+        rule.onNodeWithText("Continue").performClick(); see("Finish"); rule.onNodeWithText("Guide").assertDoesNotExist(); route.value = "progress"; see("Personal bests"); rule.onNodeWithText("Guide").performClick(); see("Cardio"); rule.onNodeWithText("Today").performClick(); see("Workout running")
+        listOf("Coach" to "Connect DeepSeek", "Guide" to "Cardio", "Progress" to "Personal bests", "Today" to "Workout running", "Guide" to "Cardio", "Today" to "Workout running").forEach { (tab, text) -> rule.onNodeWithText(tab).performClick(); see(text) }
+    }
     @Test fun guide() {
         show { GuideScreen(app, rememberNavController()) }; rule.onNodeWithText("Chest").performClick(); shot("20_guide_chest"); rule.onNodeWithText("Pec deck").assertExists()
     }
@@ -66,6 +73,12 @@ class ScreensTest {
         val set = runBlocking { app.dao.sets(id).first { it.exerciseId == "chest_press_wide" } }; assertEquals("weight goes up after two full workouts", 27.5f, set.weightKg)
         val best = runBlocking { app.workouts.setDone(set, true) }; assertTrue("$best", best!!.contains("27.5 kg")); assertNotNull(app.rest.state.value); shot("31_rest"); assertNull(runBlocking { app.workouts.setDone(app.dao.sets(id).last { it.exerciseId == "chest_press_wide" }, true) })
         assertTrue(runBlocking { app.workouts.finish(id) }); assertNull(app.rest.state.value); runBlocking { assertEquals(2, app.dao.sets(id).size); assertNotNull(app.dao.session(id)!!.endedAt) }
+    }
+    @Test fun `rest shows the set that comes next, then the skipped one`() = runBlocking {
+        val id = app.workouts.start(Plan.days(app.catalog, app.settings.prefs.first()).first()); val sets = app.dao.sets(id); val second = sets.filter { it.exerciseId == sets.first { s -> s.exerciseId != sets[0].exerciseId }.exerciseId }
+        app.workouts.setDone(second[0], true); assertEquals(app.catalog.title(app.catalog.ex(second[0].exerciseId)!!), app.rest.state.value!!.next)
+        app.dao.sets(id).drop(1).dropLast(1).forEach { app.dao.update(it.copy(done = true)) }; val last = app.dao.sets(id).last(); app.workouts.setDone(last, true)
+        if (app.catalog.ex(last.exerciseId)!!.rest > 0) assertEquals(app.catalog.title(app.catalog.ex(sets[0].exerciseId)!!), app.rest.state.value!!.next)
     }
     @Test fun `an empty workout is not saved`() = runBlocking { val id = app.workouts.startWith(app.catalog.ex("plank")!!); assertFalse(app.workouts.finish(id)); assertNull(app.dao.session(id)) }
     @Test fun `history and plan day`() { fill(1); val s = runBlocking { app.dao.finishedSessions().first().first() }; val p = runBlocking { app.settings.prefs.first() }; val page = androidx.compose.runtime.mutableIntStateOf(0); show { val nav = rememberNavController(); if (page.intValue == 0) HistoryScreen(app, p, s.id, nav) else DayScreen(app, p, "B", nav) }; shot("40_history"); page.intValue = 1; shot("41_day") }

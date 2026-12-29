@@ -48,7 +48,13 @@ class MainActivity : ComponentActivity() {
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 private val TABS = listOf(Tab("today", "Today", Ic.today), Tab("guide", "Guide", Ic.guide), Tab("coach", "Coach", Ic.coach), Tab("progress", "Progress", Ic.progress))
 
-fun NavHostController.tab(route: String) = navigate(route) { popUpTo("today") { saveState = true }; launchSingleTop = true; restoreState = true }
+/** Opens a tab. Tabs remember their scroll position, but detail screens above a tab are closed and never come back by themselves. */
+fun NavHostController.tab(route: String) {
+    val between = TABS.any { it.route == currentDestination?.route }
+    // Today is always at the bottom, so closing everything above it is enough.
+    if (route == "today") { if (!popBackStack("today", inclusive = false, saveState = between)) navigate(route) { launchSingleTop = true } }
+    else navigate(route) { popUpTo("today") { saveState = between }; launchSingleTop = true; restoreState = between }
+}
 
 @Composable fun Root(app: SpotterApp, route: MutableStateFlow<String?>) {
     val prefs by app.settings.prefs.collectAsStateWithLifecycle(null as Prefs?)
