@@ -1,10 +1,14 @@
-# Personal photos, likeness and generated character files never go in this repository
+# Personal photos and working images never go in this repository
 *.jpg
 *.jpeg
 *.png
-*.glb
 *.blend
+*.glb
+# App content and app resources are the exception
+!app/src/main/assets/**
+!app/src/main/res/**
 # Secrets and signing
+signing/
 *.jks
 *.keystore
 local.properties
@@ -12,4 +16,6 @@ local.properties
 # Build output
 build/
 .gradle/
+.kotlin/
 __pycache__/
+*.apk

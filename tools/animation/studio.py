@@ -9,5 +9,5 @@ def studio(cam,look,lens=60,res=(480,600),bg=.62):
         l=bpy.data.objects.new("l",bpy.data.lights.new("l","AREA")); l.data.energy=e; l.data.size=s; l.location=p; l.rotation_euler=(V(look)-V(p)).to_track_quat('-Z','Y').to_euler(); sc.collection.objects.link(l)
 if __name__=="__main__":
     S=os.environ["SPOTTER_WORK"]; bpy.ops.wm.open_mainfile(filepath=S+"/avatar.blend")
-    k=sys.argv[-1]; a={"full":((1.3,-4.6,1.3),(0,0,.90),82,(480,760)),"face":((0,-2.2,1.62),(0,0,1.60),170,(560,560)),"hero":((.95,-3.4,1.45),(0,0,1.28),105,(1100,1100)),"feet":((.8,-1.4,.5),(0,-.05,.06),70,(560,560)),"tq":((1.1,-1.9,1.68),(0,0,1.60),170,(560,560))}[k]
+    k=sys.argv[-1]; a={"full":((1.3,-4.6,1.3),(0,0,.90),82,(480,760)),"face":((0,-2.2,1.62),(0,0,1.60),170,(560,560)),"hero":((.95,-3.4,1.45),(0,0,1.28),105,(1100,1100)),"feet":((1.15,-.95,.42),(.05,-.06,.05),62,(900,560)),"tq":((1.1,-1.9,1.68),(0,0,1.60),170,(560,560))}[k]
     studio(*a); bpy.context.scene.render.filepath=S+f"/img/av_{k}.png"; bpy.ops.render.render(write_still=True)

@@ -216,35 +216,66 @@ tube("rib",[c+V((0,0,.001)) for c in COL],.0050,TEE,"spine_03",True)
 for i in range(44):
     a=2*math.pi*i/44; dr=V((math.cos(a),math.sin(a),0)); z=CP(.075*math.sin(a),.010+.006*abs(math.cos(a))); h=bvh.ray_cast(V((0,-.01,z))+dr*.4,-dr)[0]; ch.append((h+dr*.0022) if h else V((0,-.01,z))+dr*.07)
 tube("chain",ch,.0016,GO,"neck_01",True)
-# shoes
+# shoes: the user's own trainers (see shoe.py)
+import shoe
+shoe.atlas(S+"/shoetex.png"); si=bpy.data.images.load(S+"/shoetex.png"); si.name="shoetex"; si.pack(); SHM=texmat("shoetex",si,.75)
+SHOE={}
+POD=mat("shoepod",tuple(srgb(np.array(shoe.C["pod"])/255)),.7); LAC=mat("shoelace",tuple(srgb(np.array(shoe.C["lace"])/255)),.8); COLL=mat("shoecollar",tuple(srgb(np.array(shoe.C["collar"])/255)),.85); LAB=mat("shoelabel",tuple(srgb(np.array(shoe.C["label"])/255)),.6); MIDS=mat("shoemid",tuple(srgb(np.array(shoe.C["sole"])/255)),.7)
 for s,sg in (("l",1),("r",-1)):
-    f=[V(v.co) for v in bm.verts if v.co.x*sg>0 and v.co.z<.088]
-    def mk(x):
-        for p in f: x.verts.new(p)
-        r=bmesh.ops.convex_hull(x,input=x.verts[:]); bmesh.ops.delete(x,geom=[v for v in x.verts if not v.link_faces],context='VERTS')
-    o=add("shoe",mk,GR,"foot_"+s); app(o,"REMESH",mode="VOXEL",voxel_size=.007,use_smooth_shade=True); app(o,"SMOOTH",factor=.5,iterations=6)
-    o.data.materials.clear(); [o.data.materials.append(m) for m in (GR,WH,DG)]
-    nn=[v.normal.copy() for v in o.data.vertices]
-    for v,n in zip(o.data.vertices,nn): v.co+=n*.011
-    ys=[v.co.y for v in o.data.vertices]; y0,y1=min(ys),max(ys); Ln=y1-y0
-    for p in o.data.polygons:
-        c=p.center; t=(c.y-y0)/Ln; p.material_index=2 if (t<.13 or t>.86 or (.34+.5*(c.z-.03)<t<.46+.5*(c.z-.03) and c.z<.062)) else 0; p.use_smooth=True
-    rigid(o,"foot_"+s)
-    low=[v.co for v in o.data.vertices if v.co.z<.035]
-    def sole(x):
-        for c in low:
-            for z in(-.012,.014): x.verts.new((c.x,c.y,z))
-        bmesh.ops.convex_hull(x,input=x.verts[:]); bmesh.ops.delete(x,geom=[v for v in x.verts if not v.link_faces],context='VERTS'); bmesh.ops.remove_doubles(x,verts=x.verts[:],dist=.004)
-        m=sum((v.co for v in x.verts),V())/len(x.verts)
-        for v in x.verts: v.co.x=m.x+(v.co.x-m.x)*1.05; v.co.y=m.y+(v.co.y-m.y)*1.025
-    so_=add("sole",sole,WH,"foot_"+s); app(so_,"REMESH",mode="VOXEL",voxel_size=.005,use_smooth_shade=True); app(so_,"SMOOTH",factor=.5,iterations=3); app(so_,"DECIMATE",ratio=.35); rigid(so_,"foot_"+s)
-    sb=BVHTree.FromPolygons([v.co[:] for v in o.data.vertices],[p.vertices[:] for p in o.data.polygons]); mx_=sum(c.x for c in low)/len(low)
-    for i in range(5):
-        y=y0+Ln*(.34+.065*i); pts_=[]
-        for j in range(7):
-            h=sb.ray_cast(V((mx_+.024*(j-3)/3,y+(.004 if i%2 else -.004)*(j-3)/3,.3)),V((0,0,-1)))[0]
-            if h: pts_.append(h+V((0,0,.0012)))
-        if len(pts_)>2: tube("lace",pts_,.0021,WH,"foot_"+s)
+    f=np.array([v.co[:] for v in bm.verts if v.co.x*sg>0 and v.co.z<.075]); y0,y1=f[:,1].min(),f[:,1].max()
+    toe=f[f[:,1]<y0+.06].mean(0); hl=f[f[:,1]>y1-.05].mean(0); d=np.array([toe[0]-hl[0],toe[1]-hl[1]]); ang=math.atan2(d[0],-d[1]); Ln=(y1-y0)+.030
+    cen_=np.array([(toe[0]+hl[0])/2,(y0+y1)/2-.004]); ca,sa=math.cos(ang),math.sin(ang)
+    def W(p,o=0.0): # shoe space (lateral +x) -> body space
+        x,y,z=p[0]*sg,p[1],p[2]; return V((cen_[0]+x*ca-y*sa,cen_[1]+x*sa+y*ca,z-.012+o))
+    p0_=len(parts); sv,sf,suv,t_,lat_,med_=shoe.loft(Ln); k=bpy.data.meshes.new("shoe"); k.from_pydata([W(p) for p in sv],[],[q if sg>0 else q[::-1] for q in sf]); o=bpy.data.objects.new("shoe",k); bpy.context.scene.collection.objects.link(o); k.materials.append(SHM)
+    uv=k.uv_layers.new(name=me.uv_layers[0].name)
+    for p in k.polygons:
+        p.use_smooth=True; us=[suv[k.loops[i].vertex_index] for i in p.loop_indices]; tp=[q[1]<.5 for q in us]; mixed=any(tp) and not all(tp)
+        for i,q in zip(p.loop_indices,us):
+            vi=sv[k.loops[i].vertex_index]
+            uv.data[i].uv=(q[0],.5*(.5+vi[0]/.108)) if (sum(tp)>=2) else (q[0],.5+.5*min(1,vi[2]/.112))
+    k.validate(); rigid(o,"foot_"+s); parts.append(o)
+    # rubber pods and midsole edge
+    for i,u in enumerate(np.linspace(.035,.955,11)):
+        for side_ in (1,-1):
+            w=float(np.interp(u,t_,lat_ if side_>0 else med_)); c=W((side_*(w*.66),Ln/2-Ln*u,.0095+.010*max(0,(u-.86)/.14)**2)); r=.0155
+            add("pod",lambda x:bmesh.ops.create_icosphere(x,subdivisions=2,radius=r,matrix=Matrix.Translation(c)@Matrix.Rotation(ang,4,'Z')@Matrix.Diagonal((1.12,.98,.60,1))),POD,"foot_"+s)
+    # padded collar, tongue, label, laces
+    ring=[]
+    for i in range(24):
+        a=2*math.pi*i/24; u=.200+.196*math.cos(a); x=.0375*math.sin(a); z=.080+.022*max(0,math.cos(a))+.014*max(0,-math.cos(a)); ring.append(W((x,Ln/2-Ln*u,z+.006)))
+    tube("collar",ring,.0078,COLL,"foot_"+s,True)
+    tg=[W((0,Ln/2-Ln*u,z)) for u,z in((.53,.086),(.455,.106),(.395,.130))]
+    def tongue(x):
+        vs_=[[x.verts.new(c+W((q,0,0))-W((0,0,0))+V((0,0,-.10*abs(q)**1.2*3))) for q in(-.030,-.015,0,.015,.030)] for c in tg]
+        for a_,b__ in zip(vs_,vs_[1:]):
+            for j in range(4): x.faces.new((a_[j],a_[j+1],b__[j+1],b__[j]))
+        bmesh.ops.solidify(x,geom=x.faces[:],thickness=.009)
+    add("tongue",tongue,COLL,"foot_"+s)
+    def label(x):
+        a_=[x.verts.new(W((q,Ln/2-Ln*u-.0055,z+.0135))) for q,u,z in((-.016,.452,.1035),(.016,.452,.1035),(.016,.402,.1235),(-.016,.402,.1235))]; x.faces.new(a_ if sg>0 else a_[::-1]); bmesh.ops.solidify(x,geom=x.faces[:],thickness=-.0015)
+    add("label",label,LAB,"foot_"+s,False)
+    sb=BVHTree.FromPolygons([v.co[:] for v in k.vertices],[p.vertices[:] for p in k.polygons])
+    def on(x,u,up=.0032):
+        q=W((x,Ln/2-Ln*u,0)); h=sb.ray_cast(V((q.x,q.y,.4)),V((0,0,-1)))[0]; return (h or V((q.x,q.y,.08)))+V((0,0,up))
+    rows=[.475,.515,.555,.595,.635]
+    for i,u in enumerate(rows):
+        w=.027-.0022*i; tube("lace",[on(w*q,u,.0034) for q in(-1,-.5,0,.5,1)],.0027,LAC,"foot_"+s)
+        if i<len(rows)-1:
+            for q in(1,-1): tube("lace",[on(w*q*(1-2*z),u+(rows[i+1]-u)*z,.0046) for z in(0,.25,.5,.75,1)],.0025,LAC,"foot_"+s)
+    for q in(1,-1): tube("bow",[on(0,.475,.008),on(.016*q,.485,.012),on(.032*q,.52,.006),on(.030*q,.50,.006),on(0,.478,.008)],.0023,LAC,"foot_"+s)
+    for q in parts[p0_:]: SHOE[q]=(cen_[0],cen_[1],ca,sa,Ln)
+# the front of each shoe follows the toe joint, so the sole bends when the heel lifts
+for o in parts:
+    g=o.vertex_groups
+    for s_,sg in (("l",1),("r",-1)):
+        fg=g.get("foot_"+s_)
+        if fg is None or o in (so,) or "ball_"+s_ in [q.name for q in g if q.name in bones and o not in SHOE]: continue
+        if o not in SHOE: continue
+        cx,cy,ca,sa,Ln_=SHOE[o]; bg=g.get("ball_"+s_) or g.new(name="ball_"+s_)
+        for v in o.data.vertices:
+            y=-(v.co.x-cx)*sa+(v.co.y-cy)*ca; u=(Ln_/2-y)/Ln_; k=min(1,max(0,(u-.655)/.10)); k=k*k*(3-2*k)
+            fg.add([v.index],1-k,'REPLACE'); bg.add([v.index],k,'REPLACE')
 # watch on left wrist
 fa=bones["lowerarm_l"]; ax=(fa.tail_local-fa.head_local).normalized(); wc=fa.head_local.lerp(fa.tail_local,.90)
 near=[v.co for v in bm.verts if v.co.x>0 and abs((v.co-wc).dot(ax))<.012 and (v.co-wc).length<.07]; wc=sum(near,V())/len(near); rr=[((p-wc)-(p-wc).dot(ax)*ax).length for p in near]; R=max(rr)*.97+.002
@@ -265,3 +296,7 @@ body.name="Avatar"; body.parent=rig; q=body.modifiers.new("Armature","ARMATURE")
 bpy.data.objects.remove(b)
 print("faces",len(body.data.polygons),"mats",len(body.data.materials))
 bpy.ops.wm.save_as_mainfile(filepath=S+"/avatar.blend")
+for a in list(body.data.attributes):
+    if a.name in("orig","lip","fm"): body.data.attributes.remove(a)
+bpy.ops.export_scene.gltf(filepath=S+"/avatar_base.glb",export_format='GLB',export_animations=False,export_yup=True,export_texcoords=True,export_image_format='JPEG',export_image_quality=90,export_skins=True,export_morph=False,export_apply=False)
+print("base GLB",os.path.getsize(S+"/avatar_base.glb"))
