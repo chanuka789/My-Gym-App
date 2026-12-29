@@ -1,5 +1,5 @@
 """Pose solver. A pose is described by hips, spine, hands and feet; limbs are solved so hands and feet meet their targets."""
-import json, struct
+import json, os, struct
 from dataclasses import dataclass, field, replace
 import numpy as np
 from .mesh import A, unit, rx, ry, rz, axis_angle, frame, quat
@@ -14,7 +14,7 @@ class Arm:
     u: object = None           # or give upper arm and forearm directions
     f: object = None
     k: object = None           # finger direction; default follows the forearm
-    grip: str = "fist"         # fist, flat, hook, relax
+    grip: str = "fist"         # fist, thick, flat, hook, relax
     wrist: object = None       # wrist position instead of handle centre
     def mirror(s): m = lambda v: None if v is None else M(v); return Arm(m(s.at), m(s.thumb), m(s.pole), m(s.u), m(s.f), m(s.k), s.grip, m(s.wrist))
 
@@ -42,6 +42,7 @@ class Pose:
     def legs(s, l): s.FL = l; s.FR = l.mirror(); return s
 
 CURL = {"fist": ((62, 78, 45), (18, 40, 60)), "flat": ((-4, 4, 2), (4, 4, 4)), "hook": ((48, 60, 30), (10, 15, 20)), "relax": ((22, 26, 16), (8, 12, 14))}
+MX = np.diag([-1., 1, 1]); _h = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hands.json"); HANDS = json.load(open(_h)) if os.path.exists(_h) else {}
 SOLE = .0845   # ankle joint height above the ground in the trainers
 
 class Rig:
@@ -79,13 +80,18 @@ class Rig:
                 if arm.u is not None: u, f = unit(arm.u), unit(arm.f); E = S + u * s.Lu; Wr = E + f * s.Lf; h = np.cross(u, f); h = h if np.linalg.norm(h) > .05 else np.cross(np.array(arm.pole, float), u)
                 else:
                     if it == 0: f = unit(np.array(arm.at if arm.at is not None else arm.wrist, float) - S)
-                    k, n = s.hand_axes(arm, f, sg); Wr = np.array(arm.wrist, float) if arm.wrist is not None else np.array(arm.at, float) - s.grip_off(arm.grip, k, n); d = Wr - S; D = np.linalg.norm(d); mx = (s.Lu + s.Lf) * .998; diag["reach_" + a] = max(0, D - mx); D = min(D, mx); d = unit(d); Wr = S + d * D
+                    k, n = s.hand_axes(arm, f, sg); Wr = np.array(arm.wrist, float) if arm.wrist is not None else np.array(arm.at, float) - s.grip_off(arm.grip, k, n); d = Wr - S; D = np.linalg.norm(d); mx = (s.Lu + s.Lf) * .998; diag["reach_" + a] = max(0, D - mx); diag["mv_" + a] = unit(d) * max(0, D - mx); D = min(D, mx); d = unit(d); Wr = S + d * D
                     ca = (s.Lu ** 2 + D ** 2 - s.Lf ** 2) / (2 * s.Lu * D); ca = np.clip(ca, -1, 1); po = np.array(arm.pole, float); po = unit(po - po @ d * d); E = S + d * (s.Lu * ca) + po * (s.Lu * np.sqrt(1 - ca * ca)); u, f = unit(E - S), unit(Wr - E); h = np.cross(po, d)
                 up = u @ (C @ A(0, 1, 0)); fw = u @ (C @ A(0, 0, 1)); el = P.shrug * 14 + 22 * max(0, up + .15); pr = P.protract * 14 + 12 * max(0, fw) - 8 * max(0, -fw)
             k, n = s.hand_axes(arm, f, sg); u0, f0 = unit(s.p0[la] - s.p0[ua]), unit(s.p0[ha] - s.p0[la]); h0 = np.cross(u0, f0)
             R[ha] = frame(k, n) @ frame(s.k0[a], s.n0[a]).T; Rb = frame(f, h) @ frame(f0, h0).T; v = unit(s.n0[a] - s.n0[a] @ f0 * f0); w1 = Rb @ v; w2 = R[ha] @ v; w2 = unit(w2 - w2 @ f * f); tau = np.degrees(np.arctan2(np.cross(w1, w2) @ f, w1 @ w2))
             R[ua] = axis_angle(u, tau * .12) @ frame(u, h) @ frame(u0, h0).T; R[la] = axis_angle(f, tau * .62) @ Rb; pos[la] = s.child(la, R, pos); pos[ha] = s.child(ha, R, pos)
             diag["elbow_" + a] = 180 - np.degrees(np.arccos(np.clip(u @ f, -1, 1))); diag["twist_" + a] = tau; diag["wrist_" + a] = np.degrees(np.arccos(np.clip(k @ f, -1, 1)))
+            G = HANDS.get({"fist": "fist", "thick": "thick"}.get(arm.grip))
+            if G:   # fingers that really close around the handle, see hands.py
+                for F, g in [(["thumb_01", "thumb_02", "thumb_03"], G["R"]["thumb"])] + [(F, G["R"][F[0].split("_")[0]]) for F in s.fingers]:
+                    for nme, m_ in zip(F, g): q = nme + "_" + a; m_ = np.array(m_); R[q] = R[ha] @ (m_ if sg > 0 else MX @ m_ @ MX); pos[q] = s.child(q, R, pos)
+                pos["grip_" + a] = pos[ha] + s.grip_off(arm.grip, k, n); R["grip_" + a] = np.stack([s_(k), s_(np.cross(n, k) if sg > 0 else np.cross(k, n)), s_(n)], 1); continue
             fc, tc = CURL[arm.grip]; ax = np.cross(k, n)
             for F in s.fingers:
                 tot = 0
@@ -111,7 +117,9 @@ class Rig:
         if arm.k is None: k = unit(k - k @ t * t) if abs(k @ t) < .97 else unit(np.cross(t, A(1, 0, 0)))
         else: t = unit(t - t @ k * k)
         return k, np.cross(k, t) * sg
-    def grip_off(s, g, k, n): return k * s.kd * .92 + n * .030 if g in ("fist", "hook") else k * s.kd * .75 + n * .026
+    def grip_off(s, g, k, n):
+        if g in HANDS: return k * s.kd * HANDS[g]["k"] + n * HANDS[g]["n"]
+        return k * s.kd * .92 + n * .030 if g in ("fist", "hook") else k * s.kd * .75 + n * .026
     def locals(s, R, pos):
         """Local rotation quaternion for every joint and local translation of the pelvis."""
         W = {}; Q = np.zeros((len(s.names), 4)); tr = None

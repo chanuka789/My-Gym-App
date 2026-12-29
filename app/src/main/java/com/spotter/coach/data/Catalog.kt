@@ -3,6 +3,8 @@ package com.spotter.coach.data
 import android.content.Context
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 data class Adjust(val label: String, val pos: List<Float>)
@@ -14,12 +16,19 @@ data class Equipment(
     val lo: List<Float>, val hi: List<Float>,
 )
 
+/** Sounds of a movement: a loop (cable, belt, wind) and single moments such as a plate that lands. */
+@Serializable
+data class Snd(val loop: String? = null, val by: String = "move", val lvl: Float = .5f, val ev: List<kotlinx.serialization.json.JsonArray> = emptyList()) {
+    class Event(val at: Float, val name: String, val gain: Float)
+    val events: List<Event> by lazy { ev.map { Event(it[0].jsonPrimitive.float, it[1].jsonPrimitive.content, it[2].jsonPrimitive.float) } }
+}
+
 @Serializable
 data class Exercise(
     val id: String, val eq: String, val name: String, val muscles: List<String>, val second: List<String> = emptyList(),
     val move: List<String>, val wrong: List<String>, val kind: String, val tempo: List<Float>, val cycle: Float,
     val sets: Int, val reps: String, val rest: Int, val level: Int, val setup: List<String> = emptyList(), val bad: String,
-    val view: Float, val unit: String, val met: Float? = null, val zoom: Float = 1f, val lo: List<Float>, val hi: List<Float>,
+    val view: Float, val unit: String, val met: Float? = null, val zoom: Float = 1f, val lo: List<Float>, val hi: List<Float>, val snd: Snd? = null,
 ) {
     val isCardio get() = unit == "cardio"
     val isTimed get() = unit == "time" || unit == "cardio"

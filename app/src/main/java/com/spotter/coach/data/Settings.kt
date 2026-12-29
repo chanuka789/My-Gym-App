@@ -30,14 +30,27 @@ data class Prefs(
     val injuries: List<String> = emptyList(),    // shoulder, back, knee, wrist, heart
     val planStart: Long = 0,
     val customDays: Map<String, List<String>> = emptyMap(),
+    val customNames: Map<String, String> = emptyMap(),       // a day can have its own name
+    val customSets: Map<String, Int> = emptyMap(),           // "A/bench_press" to 4 sets
+    val customSeconds: Map<String, Int> = emptyMap(),        // "A/treadmill_walk" to 600 seconds
+    val hiddenDays: List<String> = emptyList(),
     val useLb: Boolean = false,
     val restSound: Boolean = true,
     // notifications
     val remind: Boolean = true, val remindHour: Int = 18, val remindMinute: Int = 0,
     val missed: Boolean = true, val weekly: Boolean = true, val records: Boolean = true,
     // what the coach may read
-    val shareWorkouts: Boolean = true, val shareProfile: Boolean = true, val shareHealth: Boolean = false,
+    val shareWorkouts: Boolean = true, val shareProfile: Boolean = true, val shareHealth: Boolean = true,
     val saveToHealth: Boolean = true,
+    // how the app looks and sounds
+    val theme: String = "system",                // system, light, dark
+    val sounds: Boolean = true, val soundVolume: Float = .85f,
+    val quality: String = "Auto",                // Auto, High, Saver
+    val thinking: Boolean = true,                // the coach thinks before it answers
+    // live heart rate
+    val heartDevice: String = "", val heartName: String = "",
+    /** 1 = settings of the first version, 2 = the coach may read everything (asked for by the user). */
+    val since: Int = 0,
 )
 
 class SettingsStore(private val context: Context) {
@@ -47,6 +60,12 @@ class SettingsStore(private val context: Context) {
 
     val prefs: Flow<Prefs> = context.store.data.map { p -> p[key]?.let { runCatching { json.decodeFromString<Prefs>(it) }.getOrNull() } ?: Prefs() }
     suspend fun update(f: (Prefs) -> Prefs) { context.store.edit { p -> p[key] = json.encodeToString(Prefs.serializer(), f(p[key]?.let { runCatching { json.decodeFromString<Prefs>(it) }.getOrNull() } ?: Prefs())) } }
+
+    /** The first version did not let the coach read watch data. The user asked for full access, so an update turns it on once. */
+    suspend fun upgrade() { if (prefs.first().since < 2) update { it.copy(since = 2, shareHealth = true, shareProfile = true, shareWorkouts = true) } }
+    /** Puts single values back, for the Undo button. */
+    fun encode(p: Prefs) = json.encodeToJsonElement(Prefs.serializer(), p) as kotlinx.serialization.json.JsonObject
+    suspend fun merge(old: kotlinx.serialization.json.JsonObject) = update { json.decodeFromJsonElement(Prefs.serializer(), kotlinx.serialization.json.JsonObject(encode(it) + old)) }
 
     val hasApiKey: Flow<Boolean> = context.store.data.map { it[apiKey] != null }
     suspend fun setApiKey(value: String?) { val enc = value?.trim()?.takeIf { it.isNotEmpty() }?.let(Vault::encrypt); context.store.edit { if (enc == null) it.remove(apiKey) else it[apiKey] = enc } }

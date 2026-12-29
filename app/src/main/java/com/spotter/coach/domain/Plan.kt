@@ -14,7 +14,7 @@ data class PlanDay(val key: String, val title: String, val items: List<PlanItem>
     val minutes: Int get() = items.sumOf { i ->
         val e = i.exercise
         if (e.isCardio) (i.seconds ?: e.targetSeconds) / 60
-        else ((if (e.isTimed) e.targetSeconds else 45) + e.rest) * i.sets / 60 + 1
+        else ((if (e.isTimed) i.seconds ?: e.targetSeconds else 45) + e.rest) * i.sets / 60 + 1
     }
 }
 
@@ -34,15 +34,16 @@ object Plan {
         "heart" to emptyMap(),
     )
 
-    fun days(c: Catalog, p: Prefs, week: Int = week(p, LocalDate.now())): List<PlanDay> {
-        val base = linkedMapOf("A" to dayA, "B" to dayB, "C" to dayC)
-        return base.map { (k, def) ->
-            val ids = p.customDays[k] ?: withCardio(k, def, p).map { id -> p.injuries.fold(id) { a, inj -> swaps[inj]?.get(a) ?: a } }.distinct()
-            PlanDay(k, "Full body $k", ids.mapNotNull(c::ex).mapIndexed { i, e ->
-                when { !e.isCardio -> PlanItem(e, setsFor(e, week)); i == 0 -> PlanItem(e, 1, "Warm-up", 300); else -> PlanItem(e, 1, "Cardio", finishMinutes(p) * 60) }
-            })
-        }
-    }
+    /** The original day before any change, or an empty list for a day the user or the coach added. */
+    private fun original(k: String) = when (k) { "A" -> dayA; "B" -> dayB; "C" -> dayC; else -> emptyList() }
+    fun keys(p: Prefs): List<String> = (listOf("A", "B", "C") + p.customDays.keys.filter { it !in listOf("A", "B", "C") }.sorted()).filter { it !in p.hiddenDays }.ifEmpty { listOf("A") }
+    fun days(c: Catalog, p: Prefs, week: Int = week(p, LocalDate.now())): List<PlanDay> = keys(p).map { k ->
+        val ids = p.customDays[k] ?: withCardio(k, original(k), p).map { id -> p.injuries.fold(id) { a, inj -> swaps[inj]?.get(a) ?: a } }.distinct()
+        PlanDay(k, p.customNames[k] ?: "Full body $k", ids.mapNotNull(c::ex).mapIndexed { i, e ->
+            val own = p.customSets["$k/${e.id}"]; val sec = p.customSeconds["$k/${e.id}"]
+            when { !e.isCardio -> PlanItem(e, own ?: setsFor(e, week), "", sec); i == 0 -> PlanItem(e, 1, "Warm-up", sec ?: 300); else -> PlanItem(e, own ?: 1, "Cardio", sec ?: (finishMinutes(p) * 60)) }
+        })
+    }.filter { it.items.isNotEmpty() || it.key in listOf("A", "B", "C") }
     /** Goals "health" and "fat" end with easy cardio before stretching. */
     private fun withCardio(day: String, ids: List<String>, p: Prefs): List<String> {
         if (p.goal != "health" && p.goal != "fat") return ids
@@ -90,6 +91,15 @@ object Progress {
     }
     /** Energy estimate from the activity's MET value. */
     fun kcal(met: Float, kg: Float, seconds: Int) = (met * 3.5f * kg / 200f * seconds / 60f).toInt()
+    /** Energy of a whole workout: every finished set with the value of its exercise, and light activity for the rest of the time. */
+    fun kcal(sets: List<SetEntry>, c: Catalog, kg: Float, totalSeconds: Int): Int {
+        val work = sets.filter { it.done }.map { s -> val e = c.ex(s.exerciseId); val sec = if (s.seconds > 0) s.seconds else (s.reps * 4).coerceAtLeast(20); sec to (e?.met ?: if (e?.isCardio == true) 6f else if (e?.muscles.orEmpty().any { it in setOf("quads", "glutes", "hamstrings") }) 6f else 5f) }
+        val busy = work.sumOf { it.first }; return (work.sumOf { (s, m) -> (m * 3.5 * kg / 200 * s / 60) } + 2.3 * 3.5 * kg / 200 * (totalSeconds - busy).coerceAtLeast(0) / 60).toInt()
+    }
+    /** Energy from heart rate for one minute (Keytel 2005, average of the formulas for men and women). It is an estimate. */
+    fun kcalPerMinute(bpm: Int, kg: Float, age: Int): Float { val m = (-55.0969 + .6309 * bpm + .1988 * kg + .2017 * age) / 4.184; val w = (-20.4022 + .4472 * bpm - .1263 * kg + .074 * age) / 4.184; return ((m + w) / 2).coerceAtLeast(1.0).toFloat() }
+    /** 0 = very light, 1 = warm-up, 2 = fat burning, 3 = endurance, 4 = hard, 5 = maximum. */
+    fun heartZone(age: Int, bpm: Int): Int { val p = bpm * 100 / maxHeartRate(age); return when { p < 50 -> 0; p < 60 -> 1; p < 70 -> 2; p < 80 -> 3; p < 90 -> 4; else -> 5 } }
     fun maxHeartRate(age: Int) = (208 - .7 * age).toInt()
     fun zone(age: Int, low: Int, high: Int): IntRange { val m = maxHeartRate(age); return m * low / 100..m * high / 100 }
 }

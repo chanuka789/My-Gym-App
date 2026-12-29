@@ -59,32 +59,35 @@ def garment(name, keep, grow, cuts, sm_=6):
     bm.normal_update(); P = np.array([v.co[:] for v in bm.verts]); g = grow(P, aw[[v[lay] for v in bm.verts]], np.array([v.normal[:] for v in bm.verts]))
     for v, d in zip(bm.verts, g): v.co += V3(d)
     for co, no, side in cuts:
-        ge = [*bm.verts, *bm.edges, *bm.faces] if side is None else [e for f in bm.faces if all(v.co.x * side > .16 for v in f.verts) for e in (f, *f.edges, *f.verts)]
+        ge = [*bm.verts, *bm.edges, *bm.faces] if side is None else [e for f in bm.faces if all(v.co.x * side > .16 and (v.co.z > 1.12 or v.co.x * side > .27) for v in f.verts) for e in (f, *f.edges, *f.verts)]
         bmesh.ops.bisect_plane(bm, geom=list(set(ge)), plane_co=V3(co), plane_no=V3(no), clear_outer=True, dist=1e-5)
     m = D.meshes.new(name); bm.to_mesh(m); bm.free(); o = D.objects.new(name, m); C.scene.collection.objects.link(o); return o
 def sub(o, k): q = o.modifiers.new("s", "SUBSURF"); q.levels = k; q.subdivision_type = "CATMULL_CLARK"; C.view_layer.objects.active = o; bpy.ops.object.select_all(action="DESELECT"); o.select_set(True); bpy.ops.object.modifier_apply(modifier="s")
 def weights(o): m = o.data; n = len(m.vertices); w = np.zeros((n, nb)); a = np.empty(n); [(m.attributes["w%d" % k].data.foreach_get("value", a), w.__setitem__((slice(None), k), a)) for k in range(nb)]; w = np.clip(w, 0, None); return w / (w.sum(1, keepdims=True) + 1e-9)
-def simulate(o, pin, frames=34, grow=.03, bend=.35, dist=.0035, selfc=False):
+def simulate(o, pin, frames=34, grow=.03, bend=.35, dist=.0035, selfc=False, body=None):
     import time; t0 = time.time()
     """Lets the cloth fall on the body, so real folds appear."""
-    sc = C.scene; m = D.meshes.new("bodyc"); m.from_pydata(BP.tolist(), [], BF); bo = D.objects.new("bodyc", m); sc.collection.objects.link(bo); c = bo.modifiers.new("c", "COLLISION"); bo.collision.thickness_outer = dist; bo.collision.cloth_friction = 12; g = o.vertex_groups.new(name="pin"); [g.add([int(i)], float(pin[i]), "REPLACE") for i in np.nonzero(pin > .001)[0]]
+    sc = C.scene; m = D.meshes.new("bodyc"); m.from_pydata((BP if body is None else body).tolist(), [], BF); bo = D.objects.new("bodyc", m); sc.collection.objects.link(bo); c = bo.modifiers.new("c", "COLLISION"); bo.collision.thickness_outer = dist; bo.collision.cloth_friction = 12; g = o.vertex_groups.new(name="pin"); [g.add([int(i)], float(pin[i]), "REPLACE") for i in np.nonzero(pin > .001)[0]]
     q = o.modifiers.new("cloth", "CLOTH"); s = q.settings; s.quality = 4; s.mass = .18; s.air_damping = 2.; s.tension_stiffness = s.compression_stiffness = 14; s.shear_stiffness = 6; s.bending_stiffness = bend; s.tension_damping = s.compression_damping = s.shear_damping = 8; s.bending_damping = .6; s.vertex_group_mass = "pin"; s.pin_stiffness = 1.; s.shrink_min = -grow; q.collision_settings.distance_min = dist; q.collision_settings.collision_quality = 2; q.collision_settings.use_self_collision = selfc; q.collision_settings.self_distance_min = .003; q.point_cache.frame_start, q.point_cache.frame_end = 1, frames; sc.frame_start, sc.frame_end = 1, frames
     for f in range(1, frames + 1):
         sc.frame_set(f)
         if f in (2, 10, 20): print(o.name, "frame", f, round(time.time() - t0, 1), "s", flush=True)
     P, F, me = grab(o); o.modifiers.remove(q); D.objects.remove(bo); return P
+def over_shorts(P, F, arm):
+    """Body with the thickness of the shorts: the shirt lies on top of them."""
+    T_ = np.array([t for f in F for t in [(f[0], f[i], f[i + 1]) for i in range(1, len(f) - 1)]]); return P + nrm(P, T_) * (.0135 * np.clip((.990 - P[:, 2]) / .025, 0, 1) * np.clip((P[:, 2] - .55) / .1, 0, 1) * (arm < .3))[:, None]
 def pinmask(P, rules): return np.clip(sum(rules), 0, 1)
 NB = J["neck_01"][0][2] + .004
 if not os.path.exists(S + "/stage/cloth.pkl") or "cloth" in sys.argv:
     tee = garment("tee", ((BP[:, 2] > .78) & (BP[:, 2] < 1.60) & (BW[:, bi["head"]] < .45)) & ((aw < .35) | (armt(BP) < 1.02)) & ~((aw < .35) & (np.abs(BP[:, 0]) > .32)),
         lambda P, a, n: n * (.014 + .012 * np.clip((1.36 - P[:, 2]) / .4, 0, 1) * (1 - np.clip(a, 0, 1)) + .013 * np.clip(a, 0, 1) * np.clip(armt(P), 0, 1))[:, None],
         [((np.array(ua[s][0]) + (np.array(ua[s][1]) - np.array(ua[s][0])) * .80), unit(np.array(ua[s][1]) - np.array(ua[s][0])), sg) for s, sg in (("l", 1), ("r", -1))] + [((0, 0, .845), (0, 0, -1), None), ((0, 0, NB), unit(np.array([0, -.42, 1.])), None)])
-    sub(tee, 1); P0 = np.array([v.co[:] for v in tee.data.vertices]); d_ = (P0 - [0, 0, NB]) @ unit(np.array([0, -.42, 1.])); pin = np.clip((d_ + .030) / .022, 0, 1) * (np.abs(P0[:, 0]) < .15); print("shirt points", len(P0)); PT = simulate(tee, pin); WT = weights(tee); FT = np.array([t.vertices[:] for t in (tee.data.calc_loop_triangles() or tee.data.loop_triangles)])
+    sub(tee, 1); P0 = np.array([v.co[:] for v in tee.data.vertices]); d_ = (P0 - [0, 0, NB]) @ unit(np.array([0, -.42, 1.])); pin = np.clip((d_ + .030) / .022, 0, 1) * (np.abs(P0[:, 0]) < .15); print("shirt points", len(P0)); PT = simulate(tee, pin, body=over_shorts(BP, BF, aw)); WT = weights(tee); FT = np.array([t.vertices[:] for t in (tee.data.calc_loop_triangles() or tee.data.loop_triangles)])
     sho = garment("shorts", (BP[:, 2] > .40) & (BP[:, 2] < 1.06) & (aw < .3), lambda P, a, n: (n * np.where(np.abs(P[:, 0]) < .05, [[.4], [1.], [1.]], 1.).T if False else n * np.c_[np.where(np.abs(P[:, 0]) < .05, .4, 1.), np.ones(len(P)), np.ones(len(P))]) * (.013 + .024 * np.clip((.94 - P[:, 2]) / .36, 0, 1))[:, None], [((0, 0, .985), (0, 0, 1), None), ((0, 0, .510), (0, 0, -1), None)], 8)
     sub(sho, 1); P0 = np.array([v.co[:] for v in sho.data.vertices]); pin = np.clip((P0[:, 2] - .945) / .025, 0, 1); print("shorts points", len(P0)); PS = simulate(sho, pin, grow=.025, bend=.6); WS = weights(sho); FS = np.array([t.vertices[:] for t in (sho.data.calc_loop_triangles() or sho.data.loop_triangles)])
 
     pickle.dump(dict(PT=PT, FT=FT, WT=WT, PS=PS, FS=FS, WS=WS), open(S + "/stage/cloth.pkl", "wb")); print("moved", np.linalg.norm(PT - np.array([v.co[:] for v in tee.data.vertices]), axis=1).mean().round(4))
-K = pickle.load(open(S + "/stage/cloth.pkl", "rb")); pickle.dump(dict(BP=BP, BF=BF, BW=BW), open(S + "/stage/under.pkl", "wb"))
+K = pickle.load(open(S + "/stage/cloth.pkl", "rb")); pickle.dump(dict(BP=over_shorts(BP, BF, aw), BF=BF, BW=BW), open(S + "/stage/under.pkl", "wb"))
 
 def flat_uv(P, Nn, x0, x1, z0, z1):
     """Garment laid out flat: front on the left half, back on the right half."""
@@ -115,7 +118,8 @@ def near_w(P, Q, Wq): from scipy.spatial import cKDTree; return Wq[cKDTree(Q).qu
 def smooth_loop(P, n=3):
     for _ in range(n): P = (np.roll(P, 1, 0) + P * 2 + np.roll(P, -1, 0)) / 4
     return P
-for nm, mt, P, F, Wt, bx in (("tee", "tee", K["PT"], K["FT"], K["WT"], TB), ("shorts", "shorts", K["PS"], K["FS"], K["WS"], SB_)):
+K["FS_"] = np.array(K["FS"])[(np.array(K["PS"])[np.array(K["FS"])][:, :, 2].max(1) < .925)]
+for nm, mt, P, F, Wt, bx in (("tee", "tee", K["PT"], K["FT"], K["WT"], TB), ("shorts", "shorts", K["PS"], K["FS_"], K["WS"], SB_)):
     cloth_put(nm, mt, P, F, Wt, bx)
     for L in thick_edge(P, F, Wt):
         q = P[L]; col = nm == "tee" and q[:, 2].mean() > 1.40; q = smooth_loop(q, 2); X, n_, u_, f_ = ring_tube(q, .0062 if col else .0026, 10 if col else 6, True, 1.)

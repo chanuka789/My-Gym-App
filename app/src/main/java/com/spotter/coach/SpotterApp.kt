@@ -25,13 +25,20 @@ open class SpotterApp : Application() {
     open val dao: SpotterDao by lazy { db.dao() }
     val settings by lazy { SettingsStore(this) }
     val health by lazy { Health(this) }
-    val deepSeek by lazy { DeepSeek() }
+    open val deepSeek: DeepSeek by lazy { DeepSeek() }
+    open suspend fun apiKey(): String? = settings.readApiKey()
     val rest = RestTimer()
     val workouts by lazy { Workouts(this) }
-    val stage by lazy { Stage(this, catalog.joints) }
+    val sounds by lazy { com.spotter.coach.three.Sounds(this) }
+    val stage by lazy { Stage(this, catalog.joints).also { it.ears = sounds } }
+    /** Makes movements from the words of the coach. */
+    val poser by lazy { com.spotter.coach.three.Poser.read(assets.open("rig.json").bufferedReader().use { it.readText() }) }
+    private var beatAt = 0L
+    /** Live heart rate. During a workout it is saved every 5 seconds. */
+    val pulse by lazy { com.spotter.coach.health.Pulse(this, scope) { bpm -> val now = System.currentTimeMillis(); if (now - beatAt >= 5000 && dao.activeSession().first() != null) { beatAt = now; dao.insert(HeartSample(at = now, bpm = bpm)) } } }
     val coach by lazy { com.spotter.coach.coach.CoachModel(this) }
 
-    override fun onCreate() { super.onCreate(); Notify.channels(this); scope.launch { runCatching { val p = settings.prefs.first(); if (p.onboarded) Notify.schedule(this@SpotterApp, p) } } }
+    override fun onCreate() { super.onCreate(); Notify.channels(this); scope.launch { runCatching { settings.upgrade(); val p = settings.prefs.first(); if (p.onboarded) Notify.schedule(this@SpotterApp, p) } } }
 }
 
 /** Everything that changes a workout goes through here. */
@@ -70,9 +77,9 @@ class Workouts(private val app: SpotterApp) {
     suspend fun finish(id: Long): Boolean {
         app.rest.stop(); Notify.cancelRest(app); val s = dao.session(id) ?: return false; val done = dao.sets(id).filter { it.done }
         if (done.isEmpty()) { dao.deleteSession(id); return false }
-        dao.deleteUndone(id); val end = System.currentTimeMillis(); dao.update(s.copy(endedAt = end))
+        dao.deleteUndone(id); val end = System.currentTimeMillis(); dao.update(s.copy(endedAt = end)); app.pulse.close()
         if (app.settings.prefs.first().saveToHealth) runCatching { app.health.saveWorkout(s.title, Instant.ofEpochMilli(s.startedAt), Instant.ofEpochMilli(end), done.map { it.exerciseId }.distinct().mapNotNull { app.catalog.ex(it)?.let(app.catalog::title) }.joinToString()) }
         return true
     }
-    suspend fun cancel(id: Long) { app.rest.stop(); Notify.cancelRest(app); dao.deleteSession(id) }
+    suspend fun cancel(id: Long) { app.rest.stop(); app.pulse.close(); Notify.cancelRest(app); dao.deleteSession(id) }
 }

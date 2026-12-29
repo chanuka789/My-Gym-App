@@ -5,22 +5,21 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.SystemBarStyle
 import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Brush
@@ -39,8 +38,14 @@ class MainActivity : ComponentActivity() {
     private val route = MutableStateFlow<String?>(null)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0)); window.isNavigationBarContrastEnforced = false
-        route.value = target(intent); setContent { SpotterTheme { Root(application as SpotterApp, route) } }
+        enableEdgeToEdge(); window.isNavigationBarContrastEnforced = false; val app = application as SpotterApp
+        route.value = target(intent); setContent {
+            val prefs by app.settings.prefs.collectAsStateWithLifecycle(null as Prefs?); val p = prefs ?: return@setContent Box(Modifier.fillMaxSize().background(if (isSystemInDarkTheme()) Color.Black else Color(0xFFE9E9ED)))
+            val dark = isDark(p.theme); LaunchedEffect(dark) { val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView); bars.isAppearanceLightStatusBars = !dark; bars.isAppearanceLightNavigationBars = !dark; app.stage.theme(dark) }
+            LaunchedEffect(p.quality) { app.stage.quality(runCatching { com.spotter.coach.three.Quality.valueOf(p.quality) }.getOrDefault(com.spotter.coach.three.Quality.Auto)) }; LaunchedEffect(p.sounds, p.soundVolume) { app.sounds.on.value = p.sounds; app.sounds.volume = p.soundVolume }
+            LaunchedEffect(p.onboarded) { if (p.onboarded) { kotlinx.coroutines.delay(700); app.stage.prepare(); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.sounds.prepare() } } } // ready before the first 3D page is opened
+            SpotterTheme(dark) { Root(app, p, route) }
+        }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); route.value = target(intent) }
     private fun target(i: Intent) = i.getStringExtra("route") ?: if (i.action == "android.intent.action.VIEW_PERMISSION_USAGE") "settings" else null
@@ -57,9 +62,13 @@ fun NavHostController.tab(route: String) {
     else navigate(route) { popUpTo("today") { saveState = between }; launchSingleTop = true; restoreState = between }
 }
 
-@Composable fun Root(app: SpotterApp, route: MutableStateFlow<String?>) {
-    val prefs by app.settings.prefs.collectAsStateWithLifecycle(null as Prefs?)
-    val p = prefs ?: return Box(Modifier.fillMaxSize().background(Night))
+/** Screens lie on top of each other like cards. Going back moves the upper card away, and the back gesture moves it together with the finger. */
+@Composable private fun AnimatedContentScope.Sheet(content: @Composable () -> Unit) {
+    val away by transition.animateFloat({ tween(340, easing = FastOutSlowInEasing) }, label = "away") { if (it == EnterExitState.Visible) 0f else 1f }
+    Box(Modifier.fillMaxSize().graphicsLayer { if (away > 0f) { shape = RoundedCornerShape((36 * minOf(1f, away * 6)).dp); clip = true; shadowElevation = 18.dp.toPx() } }.studio()) { content(); if (away > .001f) Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.20f * away)) }) }
+}
+
+@Composable fun Root(app: SpotterApp, p: Prefs, route: MutableStateFlow<String?>) {
     if (!p.onboarded) return Onboarding(app)
     val nav = rememberNavController(); val entry by nav.currentBackStackEntryAsState(); val here = entry?.destination?.route ?: "today"; val onTab = TABS.any { it.route == here }
     val wanted by route.collectAsStateWithLifecycle()
@@ -67,24 +76,31 @@ fun NavHostController.tab(route: String) {
     val glass = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize().background(Night)) {
         Box(Modifier.fillMaxSize().then(if (onTab) Modifier.layerBackdrop(glass) else Modifier).studio()) {
-            val quick = tween<Float>(200)
-            NavHost(nav, "today", Modifier.fillMaxSize(), enterTransition = { fadeIn(quick) }, exitTransition = { fadeOut(quick) }, popEnterTransition = { fadeIn(quick) }, popExitTransition = { fadeOut(quick) }) {
-                composable("today") { TodayScreen(app, p, nav) }
-                composable("guide") { GuideScreen(app, nav) }
-                composable("coach") { CoachScreen(app, nav) }
-                composable("progress") { ProgressScreen(app, p, nav) }
-                composable("equipment/{id}") { EquipmentScreen(app, it.arguments?.getString("id").orEmpty(), nav) }
-                composable("exercise/{id}") { ExerciseScreen(app, it.arguments?.getString("id").orEmpty(), nav) }
-                composable("session") { SessionScreen(app, p, nav) }
-                composable("day/{key}") { DayScreen(app, p, it.arguments?.getString("key").orEmpty(), nav) }
-                composable("history/{id}") { HistoryScreen(app, p, it.arguments?.getString("id")?.toLongOrNull() ?: 0, nav) }
-                composable("settings") { SettingsScreen(app, p, nav) }
+            fun tab(e: androidx.navigation.NavBackStackEntry) = TABS.indexOfFirst { it.route == e.destination.route }
+            val go = tween<IntOffset>(380, easing = CubicBezierEasing(.22f, .9f, .24f, 1f)); val back = tween<IntOffset>(340, easing = FastOutSlowInEasing)
+            NavHost(nav, "today", Modifier.fillMaxSize(),
+                enterTransition = { val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(go) { it } },
+                exitTransition = { if (tab(initialState) >= 0 && tab(targetState) >= 0) fadeOut(tween(130)) else slideOutHorizontally(go) { -it / 4 } },
+                popEnterTransition = { val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(back) { -it / 4 } },
+                popExitTransition = { if (tab(initialState) >= 0 && tab(targetState) >= 0) fadeOut(tween(130)) else slideOutHorizontally(back) { it } }) {
+                composable("today") { Sheet { TodayScreen(app, p, nav) } }
+                composable("guide") { Sheet { GuideScreen(app, nav) } }
+                composable("coach") { Sheet { CoachScreen(app, nav) } }
+                composable("progress") { Sheet { ProgressScreen(app, p, nav) } }
+                composable("equipment/{id}") { Sheet { EquipmentScreen(app, it.arguments?.getString("id").orEmpty(), nav) } }
+                composable("exercise/{id}") { Sheet { ExerciseScreen(app, it.arguments?.getString("id").orEmpty(), nav) } }
+                composable("session") { Sheet { SessionScreen(app, p, nav) } }
+                composable("day/{key}") { Sheet { DayScreen(app, p, it.arguments?.getString("key").orEmpty(), nav) } }
+                composable("history/{id}") { Sheet { HistoryScreen(app, p, it.arguments?.getString("id")?.toLongOrNull() ?: 0, nav) } }
+                composable("health/{date}") { Sheet { HealthScreen(app, p, it.arguments?.getString("date").orEmpty(), nav) } }
+                composable("heart") { Sheet { HeartScreen(app, p, nav) } }
+                composable("settings") { Sheet { SettingsScreen(app, p, nav) } }
             }
         }
         // keeps the clock and battery readable above moving content
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(0f to Color.Black.copy(.7f), .55f to Color.Black.copy(.45f), 1f to Color.Transparent)))
+        if (here != "exercise/{id}") Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(0f to Night.copy(.82f), .55f to Night.copy(.55f), 1f to Night.copy(0f))))
         CompositionLocalProvider(LocalGlass provides glass) {
-            AnimatedVisibility(onTab && !imeOpen(), Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomBar(here) { nav.tab(it) } }
+            AnimatedVisibility(onTab && Chrome.bar && !imeOpen(), Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomBar(here) { nav.tab(it) } }
         }
     }
 }
@@ -92,11 +108,6 @@ fun NavHostController.tab(route: String) {
 @Composable private fun imeOpen() = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
 
 @Composable fun BottomBar(here: String, go: (String) -> Unit) =
-    Row(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp).widthIn(max = 460.dp).fillMaxWidth().height(68.dp).liquid(CircleShape).padding(6.dp)) {
-        TABS.forEach { t ->
-            val on = t.route == here
-            Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(if (on) Color.White.copy(.92f) else Color.Transparent).clickable(role = Role.Tab) { if (!on) go(t.route) }.semantics { selected = on }, Arrangement.Center, Alignment.CenterHorizontally) {
-                Glyph(t.icon, null, size = 23.dp, tint = if (on) Night else Ink); Txt(t.label, com.spotter.coach.ui.T.tiny.copy(fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp)), if (on) Night else Ink, max = 1)
-            }
-        }
+    Box(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp).widthIn(max = 460.dp).fillMaxWidth().height(70.dp).liquid(CircleShape).padding(6.dp)) {
+        LiquidRow(TABS.size, TABS.indexOfFirst { it.route == here }, { i -> if (TABS[i].route != here) go(TABS[i].route) }, Modifier.fillMaxSize(), { TABS[it].label }) { i, c -> Column(horizontalAlignment = Alignment.CenterHorizontally) { Glyph(TABS[i].icon, null, size = 23.dp, tint = c); Txt(TABS[i].label, com.spotter.coach.ui.T.micro, c, max = 1) } }
     }

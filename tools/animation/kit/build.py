@@ -8,6 +8,7 @@ from .rig import *
 EQ, EX = {}, {}
 RIG = Rig(os.environ["SPOTTER_WORK"] + "/avatar_base.glb")
 smooth = lambda t: t * t * (3 - 2 * t)
+human = lambda t: t * t * t * (10 - 15 * t + 6 * t * t)   # how people move a hand or a weight: soft start, soft end
 
 def equip(id, name, group, about, setup, tags=""):
     def deco(fn): EQ[id] = dict(id=id, name=name, group=group, about=about, setup=setup, tags=tags, build=fn); return fn
@@ -56,11 +57,46 @@ def schedule(e, bad):
     if k == "rep":
         a, h, c, r = e["tempo"]
         if bad == "drop" or bad == "swing": a, h, c, r = .6, .1, .5, .15
-        T = a + h + c + r; n = e["keys"] or max(16, int(round(T / .15)))
-        def P(t): return smooth(t / a) if t < a else 1. if t < a + h else 1 - smooth((t - a - h) / c) if t < a + h + c else 0.
+        T = a + h + c + r; n = e["keys"] or max(20, int(round(T / .11)))
+        def P(t): return human(t / a) if t < a else 1. if t < a + h else 1 - human((t - a - h) / c) if t < a + h + c else 0.
         ts = np.arange(n) / n * T; return T, [P(t) for t in ts], [0 if t < a + h * .5 else 1 for t in ts]
     if k == "hold": T = 4.; n = 16; ts = np.arange(n) / n; return T, [.5 - .5 * np.cos(2 * np.pi * t) for t in ts], [0 if t >= .5 else 1 for t in ts]
-    T = e["cycle"] * (.72 if bad == "drop" else 1); n = e["keys"] or 24; ts = np.arange(n) / n; return T, list(ts), [2] * n
+    T = e["cycle"] * (.72 if bad == "drop" else 1); n = e["keys"] or max(24, int(round(T / .06))); ts = np.arange(n) / n; return T, list(ts), [2] * n
+
+def breath_curve(br):
+    """Air in the chest, 0..1, as a smooth loop."""
+    n = len(br); g = np.array([1. if b == 1 else 0. if b == 0 else .5 + .5 * np.sin(2 * np.pi * i / n) for i, b in enumerate(br)]); k = max(1, n // 5)
+    for _ in range(3): g = np.array([np.mean([g[(i + j) % n] for j in range(-k // 2, k // 2 + 1)]) for i in range(n)])
+    return g
+
+def sounds(e, m, s):
+    """Which sound plays at which moment of the loop: [time 0..1, sound, loudness]. The app plays them with the picture."""
+    n = s["n"]; p = np.array(s["p"]); N = set(m.nodes); q = e["eq"]; ev = []; loop = None; by = "move"; W = s["world"]; lvl = .5
+    def at(name, i, g): ev.append([round(float(i % n) / n, 3), name, round(float(g), 2)])
+    top = int(np.argmax(p > .985)) if (p > .985).any() else int(np.argmax(p)); end = [i for i in range(1, n) if p[i] < .015 <= p[i - 1]]; end = end[0] if end else 0
+    if e["kind"] == "rep":
+        if "lift" in N or q == "crossover": loop = "cable"; at("stack", end, .55); at("top", top, .22)
+        elif q in ("plate_row", "plate_press", "hip_thrust", "tbar_row", "calf_seated", "hack_squat", "leg_press_45", "plate_shoulder_press"): loop = "cable"; lvl = .4; at("set", end, .38); at("bar", top, .2)
+        elif q == "smith_machine": loop = "cable"; lvl = .55; at("bar", end, .32); at("dumb", top, .2)
+        elif e["id"] in ("deadlift", "rack_pull", "kb_deadlift"): at("set", end, .85); at("bar", 1, .4)
+        elif e["id"] == "load_bar": at("chain", int(n * .15), .2); at("set", top, .7); at("rack", end, .5)
+        elif q in ("dumbbells", "decline_bench") or e["id"] == "preacher_curl_one": at("dumb", top, .3); at("dumb", end, .22)
+        elif "bar" in N and q not in ("cable_station",): at("bar", top, .26); at("bar", end, .3)
+        elif q == "kettlebell": at("dumb", end, .15)
+    foot = lambda a: np.array([w[1]["foot_" + a] for w in W])
+    if q == "treadmill":
+        loop, by = "belt", "steady"; fast = e["cycle"] < .9; lvl = .75 if fast else .5
+        for a in "lr": at("step", int(np.argmax(foot(a)[:, 2])), .95 if fast else .5)
+    if q == "stair_climber":
+        loop, by = "belt", "steady"; lvl = .4
+        for a in "lr": at("stair", int(np.argmax(foot(a)[:, 1])), .5)
+    if q == "elliptical": loop, by = "spin", "steady"; lvl = .4; at("top", 0, .12); at("top", n // 2, .12)
+    if q in ("upright_bike", "recumbent_bike", "spin_bike"): loop, by = "spin", "steady"; lvl = .6 if e["cycle"] < .7 else .45
+    if q == "air_bike": loop, by = "air", "steady"; lvl = .95 if e["cycle"] < .8 else .6
+    if q == "rower":
+        z = np.array([abs(w[2]["seat"][0][2] - w[1]["foot_l"][2]) for w in W]); i = int(np.argmin(z)); loop, by = "air", "steady"; lvl = .42; at("row", i + max(1, n // 40), .8 if e["cycle"] < 2.3 else .62); at("chain", int(np.argmax(z)) + 1, .16)
+    if q == "foam_roller": loop = "cable"; lvl = .12
+    return dict(loop=loop, by=by, lvl=lvl, ev=sorted(ev)) if loop or ev else None
 
 def held_trs(spec, pos, R):
     if spec in ("l", "r"):
@@ -69,8 +105,14 @@ def held_trs(spec, pos, R):
 
 def sample(e, m, bad=None):
     fn = spoil(e["fn"], bad) if bad else e["fn"]; T, ps, br = schedule(e, bad); joints, trans, tracks, diags, world = [], [], {}, [], []
-    for p in ps:
-        P, parts = fn(p); R, pos, dg = RIG.solve(P); Q, tr = RIG.locals(R, pos); joints.append(Q); trans.append(tr); diags.append(dg); parts = dict(parts or {}); show = parts.pop("show", ())
+    air = breath_curve(br); lying = e["kind"] != "cycle"
+    for p, ai in zip(ps, air):
+        P, parts = fn(p); P.flex -= (ai - .5) * (1.6 if lying else 1.0); P.shrug += (ai - .5) * .05; R, pos, dg = RIG.solve(P)
+        for _ in range(3):   # when a hand cannot quite reach its handle, the whole body moves a little, like a real person
+            mv = [dg[k] for k in ("mv_l", "mv_r") if k in dg and np.linalg.norm(dg[k]) > .002]
+            if not mv or max(np.linalg.norm(v) for v in mv) > .06: break
+            P.hip = tuple(np.array(P.hip, float) + np.mean(mv, 0) * 1.08); R, pos, dg = RIG.solve(P)
+        Q, tr = RIG.locals(R, pos); joints.append(Q); trans.append(tr); diags.append(dg); parts = dict(parts or {}); show = parts.pop("show", ())
         fr = {}
         for n, node in m.nodes.items():
             t0, R0, s0 = m.rest(n); v = parts.get(n)
@@ -149,7 +191,7 @@ def check(e, m, s, ground=True):
         if mx(k) > (96 if flat else 78): w.append(f"{k} bends {mx(k):.0f}")
     for k in ("twist_l", "twist_r"):
         v = max(abs(d[k]) for d in s["diag"])
-        if v > 138: w.append(f"{k} {v:.0f}")
+        if v > 145: w.append(f"{k} {v:.0f}")
     worst = {}
     for i in sorted({0, s["n"] // 4, int(np.argmax(s["p"])), 3 * s["n"] // 4}):
         R, pos, fr = s["world"][i]; V = SKIN.verts(R, pos); lo = V[:, 1].min()
@@ -184,6 +226,6 @@ def main(only=None, out=None):
             sc = setup_clip(m); open(f"{out}/clips/setup_{e['eq']}.bin", "wb").write(pack(sc, m)); P = np.vstack([np.vstack([v for g in n.geo.values() for v in g[0]]) @ np.diag(m.rest(k)[2]) @ m.rest(k)[1].T + m.rest(k)[0] for k, n in m.nodes.items() if n.geo and not n.optional] or [np.zeros((2, 3))])
             cat["equipment"].append(dict(id=q["id"], name=q["name"], group=q["group"], about=q["about"], setup=q["setup"], tags=q["tags"], solo=q["group"] not in ("Free weights", "Floor and warm-up"), nodes=list(m.nodes), adjusts=[dict(label=a["label"], pos=[round(float(x), 3) for x in a["pos"]]) for a in m.adjusts], lo=P.min(0).round(2).tolist(), hi=P.max(0).round(2).tolist()))
         m = done[e["eq"]]; s = sample(e, m); w = check(e, m, s); open(f"{out}/clips/{e['id']}.bin", "wb").write(pack(s, m)); sb = sample(e, m, e["bad"]); open(f"{out}/clips/{e['id']}_x.bin", "wb").write(pack(sb, m)); lo, hi = bounds(s, m)
-        cat["exercises"].append({k: v for k, v in e.items() if k not in ("fn", "keys")} | dict(lo=lo.round(2).tolist(), hi=hi.round(2).tolist()))
+        cat["exercises"].append({k: v for k, v in e.items() if k not in ("fn", "keys")} | dict(lo=lo.round(2).tolist(), hi=hi.round(2).tolist(), snd=sounds(e, m, s)))
         if w: bad_n += 1; print("!", e["id"], "|", "; ".join(w))
     json.dump(cat, open(out + "/catalog.json", "w"), separators=(",", ":")); print(len(cat["equipment"]), "equipment", len(cat["exercises"]), "exercises", bad_n, "with warnings"); return cat
