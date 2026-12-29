@@ -170,8 +170,14 @@ def bounds(s, m):
         R, pos, fr = s["world"][i]; P = np.array([pos[n] for n in RIG.names] + [pos["head"] + R["head"] @ A(0, .23, 0)]); lo = np.minimum(lo, P.min(0) - .06); hi = np.maximum(hi, P.max(0) + .06)
     return lo, hi
 
+def floor(path, half=7., n=29):
+    m = Machine("floor"); g = np.linspace(-half, half, n); X, Z = np.meshgrid(g, g, indexing="ij"); V = np.stack([X, 0 * X, Z], -1).reshape(-1, 3); I = []
+    for i in range(n - 1):
+        for j in range(n - 1): a, b, c, d = i * n + j, i * n + j + 1, (i + 1) * n + j + 1, (i + 1) * n + j; I += [a, b, c, a, c, d]
+    m.nodes["base"].add("floor", V, np.tile(A(0, 1, 0), (len(V), 1)), I); m.save(path)
+
 def main(only=None, out=None):
-    out = out or os.environ["SPOTTER_WORK"] + "/kitout"; os.makedirs(out + "/machines", exist_ok=True); os.makedirs(out + "/clips", exist_ok=True); cat = dict(equipment=[], exercises=[]); bad_n = 0; done = {}
+    out = out or os.environ["SPOTTER_WORK"] + "/kitout"; os.makedirs(out + "/machines", exist_ok=True); os.makedirs(out + "/clips", exist_ok=True); cat = dict(joints=RIG.names, equipment=[], exercises=[]); floor(out + "/floor.glb"); bad_n = 0; done = {}
     for e in EX.values():
         if only and not any(o in (e["id"], e["eq"]) for o in only): continue
         q = EQ[e["eq"]]

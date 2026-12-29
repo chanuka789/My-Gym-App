@@ -1,21 +1,26 @@
-# Animation prototype
+# 3D content
 
-Python scripts that build a rigged character and a pec deck in Blender (`bpy`), then export an animated GLB.
+Everything the app shows in 3D is made by code in this folder. Set `SPOTTER_WORK` to a private folder outside the repository.
 
-Set `SPOTTER_WORK` to a private folder **outside this repository**. Reference images, the character and all output stay there.
+## Machines and movements
 
-| Order | Script | Purpose |
-| --- | --- | --- |
-| 1 | `setup.py` | Installs the MPFB human generator and its CC0 assets. Expects `dl/mpfb.zip`, `dl/mpfb/` and `dl/assets/` in the work folder |
-| 2 | `body.py` | Creates the base body and skeleton |
-| 3 | `template_view.py` | Renders the base head for face matching |
-| 4 | `landmarks.py tmpl tf2` | Finds 478 face points on the base head and the reference |
-| 5 | `avatar.py` | Shapes the head to the reference, then adds texture, hair, glasses and clothes |
-| 6 | `pecdeck.py -- q 0,0.5,1` | Renders test frames |
-| 7 | `export.py` | Exports the animated GLB |
+```
+SPOTTER_WORK=... python3 make.py             # all machines, clips and catalog.json, with checks
+SPOTTER_WORK=... python3 make.py pec_deck    # one machine
+```
 
-`generate_image.py` makes reference images with the Gemini image API. `studio.py` holds the camera and lights.
+It needs only `numpy` and `avatar_base.glb` in the work folder. The same file is in the app as `assets/avatar.glb`.
 
-Needs `bpy` 5.3.1 (Python 3.13), `scipy`, `numpy` and `pillow`. `landmarks.py` needs `mediapipe` in a separate Python 3.12 environment.
+- `kit/mesh.py`: builds machine parts (beams, pads, tubes, plates, cables, weight stacks) and writes GLB files
+- `kit/rig.py`: solves a pose, so hands meet the handles and feet meet the floor or plate
+- `kit/build.py`: samples each movement, adds the common mistake version, checks it, and writes compact clips
+- `kit/parts.py`: shared machine parts and body positions
+- `kit/ex_*.py`: all machines, exercises and written instructions
 
-Known gap: colours, glasses position and the side-view alignment in `avatar.py` are measured by hand for one reference face.
+The checker reports hands or feet that miss their target, joints that bend too far, and body parts that go through the floor or a machine.
+
+`preview/sheet.js` draws contact sheets and thumbnails from the same files the app uses. It needs `three@0.147.0` in `$SPOTTER_WORK/npm`.
+
+## Character
+
+`setup.py`, `body.py`, `template_view.py`, `landmarks.py`, `avatar.py` and `shoe.py` build the character with Blender (`bpy` 5.3.1). `avatar.py` needs private reference images that are not in this repository. `muscles.py` draws the muscle figure.

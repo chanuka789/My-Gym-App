@@ -43,13 +43,13 @@ android {
             ndk { abiFilters += "arm64-v8a" }
         }
         debug {
-            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+            ndk { abiFilters += if (providers.gradleProperty("emulator").isPresent) listOf("x86_64") else listOf("arm64-v8a", "x86_64") }
         }
     }
 
     buildFeatures { compose = true; buildConfig = true }
     androidResources { noCompress += listOf("glb") }
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { it.systemProperty("robolectric.graphicsMode", "NATIVE"); it.maxHeapSize = "3g"; it.systemProperty("roborazzi.test.record", "true"); it.systemProperty("shots", rootProject.layout.buildDirectory.dir("shots").get().asFile.path) } } }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
