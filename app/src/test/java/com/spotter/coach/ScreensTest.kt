@@ -55,7 +55,7 @@ class ScreensTest {
     @Test fun `detail screens close when a tab or notification is opened`() {
         fill(1); val route = MutableStateFlow<String?>("exercise/plank"); rule.setContent { SpotterTheme { Root(app, route) } }
         fun see(t: String) = try { rule.waitUntil(8000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() } } catch (e: ComposeTimeoutException) { shot("99_nav"); throw AssertionError("not on screen: $t") }
-        see("Start this exercise"); route.value = "today"; see("Quick start"); runBlocking { app.workouts.startWith(app.catalog.ex("plank")!!) }; route.value = "session"; see("Finish"); rule.onNodeWithContentDescription("Back").performClick(); see("Workout running")
+        see("Start this exercise"); route.value = "no_such_screen"; rule.waitUntil(8000) { route.value == null }; see("Start this exercise"); route.value = "today"; see("Quick start"); runBlocking { app.workouts.startWith(app.catalog.ex("plank")!!) }; route.value = "session"; see("Finish"); rule.onNodeWithContentDescription("Back").performClick(); see("Workout running")
         rule.onNodeWithText("Continue").performClick(); see("Finish"); rule.onNodeWithText("Guide").assertDoesNotExist(); route.value = "progress"; see("Personal bests"); rule.onNodeWithText("Guide").performClick(); see("Cardio"); rule.onNodeWithText("Today").performClick(); see("Workout running")
         listOf("Coach" to "Connect DeepSeek", "Guide" to "Cardio", "Progress" to "Personal bests", "Today" to "Workout running", "Guide" to "Cardio", "Today" to "Workout running").forEach { (tab, text) -> rule.onNodeWithText(tab).performClick(); see(text) }
     }

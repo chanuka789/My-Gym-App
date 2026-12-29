@@ -74,13 +74,13 @@ fun Modifier.fadeUp() = this.background(androidx.compose.ui.graphics.Brush.verti
 
 /** Simple bars with a label under each. The last one is highlighted. */
 @Composable fun Bars(values: List<Float>, labels: List<String>, modifier: Modifier = Modifier, text: (Float) -> String = { trim(it) }, highlight: Int = values.lastIndex) {
-    val top = (values.maxOrNull() ?: 0f).coerceAtLeast(.001f)
-    Row(modifier.fillMaxWidth().height(148.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+    val top = (values.maxOrNull() ?: 0f).coerceAtLeast(.001f); val many = values.size > 7; val label = if (many) T.tiny.copy(fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp), letterSpacing = androidx.compose.ui.unit.TextUnit(0f, androidx.compose.ui.unit.TextUnitType.Sp)) else T.tiny
+    Row(modifier.fillMaxWidth().height(148.dp), Arrangement.spacedBy(if (many) 4.dp else 8.dp), Alignment.Bottom) {
         values.forEachIndexed { i, v ->
             Column(Modifier.weight(1f), Arrangement.Bottom, Alignment.CenterHorizontally) {
                 Txt(if (v > 0) text(v) else "", T.tiny, Soft, max = 1); Spacer(Modifier.height(4.dp))
                 Box(Modifier.fillMaxWidth().height((94 * v / top).coerceAtLeast(3f).dp).clip(RoundedCornerShape(8.dp, 8.dp, 3.dp, 3.dp)).background(if (v <= 0) Color(0x33FFFFFF) else if (i == highlight) Ink else Color(0x80FFFFFF)))
-                Spacer(Modifier.height(6.dp)); Txt(labels.getOrElse(i) { "" }, T.tiny, if (i == highlight) Ink else Faint, max = 1)
+                Spacer(Modifier.height(6.dp)); Txt(labels.getOrElse(i) { "" }, label, if (i == highlight) Ink else Faint, max = 1)
             }
         }
     }

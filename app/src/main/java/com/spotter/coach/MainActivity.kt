@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.graphics.Brush
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -62,7 +63,7 @@ fun NavHostController.tab(route: String) {
     if (!p.onboarded) return Onboarding(app)
     val nav = rememberNavController(); val entry by nav.currentBackStackEntryAsState(); val here = entry?.destination?.route ?: "today"; val onTab = TABS.any { it.route == here }
     val wanted by route.collectAsStateWithLifecycle()
-    LaunchedEffect(wanted, entry != null) { val w = wanted; if (w != null && entry != null) { if (TABS.any { it.route == w }) nav.tab(w) else nav.navigate(w) { launchSingleTop = true }; route.value = null } }
+    LaunchedEffect(wanted, entry != null) { val w = wanted; if (w != null && entry != null) { if (TABS.any { it.route == w }) nav.tab(w) else if (nav.graph.any { it.route == w || it.route?.contains("{") == true && it.route?.substringBefore("/{") == w.substringBefore("/") && w.count { c -> c == '/' } == 1 }) nav.navigate(w) { launchSingleTop = true }; route.value = null } }
     val glass = rememberLayerBackdrop()
     Box(Modifier.fillMaxSize().background(Night)) {
         Box(Modifier.fillMaxSize().then(if (onTab) Modifier.layerBackdrop(glass) else Modifier).studio()) {
@@ -80,6 +81,8 @@ fun NavHostController.tab(route: String) {
                 composable("settings") { SettingsScreen(app, p, nav) }
             }
         }
+        // keeps the clock and battery readable above moving content
+        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(0f to Color.Black.copy(.7f), .55f to Color.Black.copy(.45f), 1f to Color.Transparent)))
         CompositionLocalProvider(LocalGlass provides glass) {
             AnimatedVisibility(onTab && !imeOpen(), Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomBar(here) { nav.tab(it) } }
         }

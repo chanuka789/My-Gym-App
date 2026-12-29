@@ -49,6 +49,11 @@ class LogicTest {
             val out = DeepSeek(w.url("/").toString().trimEnd('/')).ask("k", "sys", listOf(DeepSeek.Turn(true, "", "QUJD"))).toList(); assertEquals("Hello there", out.joinToString("")); val r = w.takeRequest(); assertEquals("Bearer k", r.headers["Authorization"]); assertEquals("/chat/completions", r.url.encodedPath)
             val b = Json.parseToJsonElement(r.body!!.utf8()).jsonObject; assertEquals("deepseek-flash", b["model"]!!.jsonPrimitive.content); assertEquals("disabled", b["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content); assertTrue(b["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonArray[1].jsonObject["image_url"]!!.jsonObject["url"]!!.jsonPrimitive.content.startsWith("data:image/jpeg;base64,QUJD")) }
     }
+    @Test fun `a renamed DeepSeek model is replaced by the closest one`() = runTest {
+        MockWebServer().use { w -> w.start(); w.enqueue(MockResponse.Builder().code(400).build()); w.enqueue(MockResponse.Builder().body("{\"data\":[{\"id\":\"deepseek-pro-9\"},{\"id\":\"deepseek-flash-9\"}]}").build()); repeat(2) { w.enqueue(MockResponse.Builder().body("data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n").build()) }
+            val d = DeepSeek(w.url("/").toString().trimEnd('/')); repeat(2) { assertEquals("Hi", d.ask("k", "s", listOf(DeepSeek.Turn(true, "hi"))).toList().joinToString("")) }
+            val seen = List(4) { w.takeRequest() }; assertEquals("/models", seen[1].url.encodedPath); listOf(2, 3).forEach { assertTrue(seen[it].body!!.utf8().contains("deepseek-flash-9")) } }
+    }
     @Test fun `DeepSeek problems are explained in plain words`() = runTest { MockWebServer().use { w -> w.start(); w.enqueue(MockResponse.Builder().code(401).build()); w.enqueue(MockResponse.Builder().code(402).build()); val d = DeepSeek(w.url("/").toString().trimEnd('/')); listOf("key", "balance").forEach { k -> val e = runCatching { d.ask("k", "s", listOf(DeepSeek.Turn(true, "hi"))).toList() }.exceptionOrNull(); assertTrue("$e", e is CoachException && e.message!!.contains(k)) } } }
 
     @Test fun `backup keeps everything and refuses wrong files`() {

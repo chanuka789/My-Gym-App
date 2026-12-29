@@ -31,6 +31,7 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun SettingsScreen(app: SpotterApp, p: Prefs, nav: NavHostController) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val hasKey by app.settings.hasApiKey.collectAsStateWithLifecycle(false); var key by remember { mutableStateOf("") }; var keyMsg by remember { mutableStateOf<String?>(null) }; var msg by remember { mutableStateOf<String?>(null) }; var time by remember { mutableStateOf(false) }; var restore by remember { mutableStateOf<BackupFile?>(null) }
     var granted by remember { mutableStateOf(setOf<String>()) }; LaunchedEffect(Unit) { granted = app.health.granted() }
     fun set(f: (Prefs) -> Prefs) = scope.launch { app.settings.update(f); Notify.schedule(app, app.settings.prefs.first()) }
@@ -41,9 +42,9 @@ import java.time.LocalDate
     Page("Settings", back = { nav.popBackStack() }, bottom = 40) {
         item { SectionTitle("AI coach") }
         item { Card {
-            Txt(if (hasKey) "DeepSeek is connected" else "DeepSeek key", T.h); Txt(if (hasKey) "Your key is stored encrypted on this phone." else "Create a key at platform.deepseek.com, then paste it here. It is stored encrypted on this phone and sent only to DeepSeek.", T.small, Soft); Spacer(Modifier.height(12.dp))
+            Txt(if (hasKey) "Your DeepSeek key is saved" else "DeepSeek key", T.h); Txt(if (hasKey) "It is stored encrypted on this phone. Press Test to check it." else "Create a key at platform.deepseek.com, then paste it here. It is stored encrypted on this phone and sent only to DeepSeek.", T.small, Soft); Spacer(Modifier.height(12.dp))
             Field(key, { key = it; keyMsg = null }, if (hasKey) "Paste a new key" else "Paste your key", secret = true); Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { SoftButton(if (key.isBlank() && hasKey) "Test" else "Save and test", icon = Ic.check) { scope.launch { if (key.isNotBlank()) { app.settings.setApiKey(key); key = "" }; keyMsg = "Testing…"; val k = app.settings.readApiKey(); keyMsg = if (k == null) "Paste your key first." else try { app.deepSeek.ask(k, "Answer with one word.", listOf(DeepSeek.Turn(true, "Say OK"))).collect {}; "It works. Your coach is ready." } catch (e: CoachException) { e.message } } }; if (hasKey) SoftButton("Remove", color = Red) { scope.launch { app.settings.setApiKey(null); keyMsg = "Key removed." } } }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { SoftButton(if (key.isBlank() && hasKey) "Test" else "Save and test", icon = Ic.check) { focus.clearFocus(); scope.launch { if (key.isNotBlank()) { app.settings.setApiKey(key); key = "" }; keyMsg = "Testing…"; val k = app.settings.readApiKey(); keyMsg = if (k == null) "Paste your key first." else try { app.deepSeek.ask(k, "Answer with one word.", listOf(DeepSeek.Turn(true, "Say OK"))).collect {}; "It works. Your coach is ready." } catch (e: CoachException) { e.message } } }; if (hasKey) SoftButton("Remove", color = Red) { scope.launch { app.settings.setApiKey(null); keyMsg = "Key removed." } } }
             keyMsg?.let { Txt(it, T.small, Ink, Modifier.padding(top = 10.dp)) }
             Spacer(Modifier.height(10.dp)); Txt("What the coach may read", T.strong); Txt("This data is sent to DeepSeek together with your question.", T.small, Soft)
             Toggle("My workouts and plan", null, p.shareWorkouts) { v -> set { it.copy(shareWorkouts = v) } }; Toggle("My goal, age, height and weight", null, p.shareProfile) { v -> set { it.copy(shareProfile = v) } }; Toggle("Heart rate, sleep and other watch data", null, p.shareHealth) { v -> set { it.copy(shareHealth = v) } }

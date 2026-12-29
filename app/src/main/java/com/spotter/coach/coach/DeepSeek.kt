@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -21,9 +22,9 @@ class DeepSeek(private val base: String = "https://api.deepseek.com", client: Ok
 
     data class Turn(val fromUser: Boolean, val text: String, val imageBase64: String? = null)
 
-    fun body(system: String, turns: List<Turn>, stream: Boolean = true): JsonObject = buildJsonObject {
-        put("model", MODEL); put("stream", stream); put("max_tokens", 900)
-        putJsonObject("thinking") { put("type", "disabled") }
+    fun body(system: String, turns: List<Turn>, stream: Boolean = true, model: String = MODEL): JsonObject = buildJsonObject {
+        put("model", model); put("stream", stream); put("max_tokens", 900)
+        if (model == MODEL) putJsonObject("thinking") { put("type", "disabled") }
         putJsonArray("messages") {
             addJsonObject { put("role", "system"); put("content", system) }
             turns.forEach { t ->
@@ -39,11 +40,24 @@ class DeepSeek(private val base: String = "https://api.deepseek.com", client: Ok
         }
     }
 
+    @Volatile private var model = MODEL
+    private fun other(key: String): String? = runCatching {
+        http.newCall(Request.Builder().url("$base/models").header("Authorization", "Bearer $key").build()).execute().use { r ->
+            val all = json.parseToJsonElement(r.body.string()).jsonObject["data"]!!.jsonArray.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+            if (model in all) null else all.firstOrNull { "flash" in it } ?: all.firstOrNull { "chat" in it } ?: all.firstOrNull()
+        }
+    }.getOrNull()
+
     /** Emits the answer piece by piece. */
     fun ask(key: String, system: String, turns: List<Turn>): Flow<String> = flow {
-        val req = Request.Builder().url("$base/chat/completions").header("Authorization", "Bearer $key").header("Accept", "text/event-stream")
-            .post(body(system, turns).toString().toRequestBody("application/json".toMediaType())).build()
-        val res = try { http.newCall(req).execute() } catch (e: IOException) { throw CoachException("No connection. The guide and your workouts still work offline.") }
+        fun send(model: String): Response {
+            val req = Request.Builder().url("$base/chat/completions").header("Authorization", "Bearer $key").header("Accept", "text/event-stream")
+                .post(body(system, turns, model = model).toString().toRequestBody("application/json".toMediaType())).build()
+            return try { http.newCall(req).execute() } catch (e: IOException) { throw CoachException("No connection. The guide and your workouts still work offline.") }
+        }
+        var res = send(model)
+        // DeepSeek renames its models from time to time. Then ask for the list and use the closest one.
+        if (res.code == 400 || res.code == 404) other(key)?.let { res.close(); res = send(it); if (res.isSuccessful) model = it }
         res.use { r ->
             if (!r.isSuccessful) throw CoachException(explain(r.code))
             val src = r.body.source(); var any = false
