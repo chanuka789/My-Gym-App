@@ -1,0 +1,15 @@
+# Personal photos, likeness and generated character files never go in this repository
+*.jpg
+*.jpeg
+*.png
+*.glb
+*.blend
+# Secrets and signing
+*.jks
+*.keystore
+local.properties
+.env
+# Build output
+build/
+.gradle/
+__pycache__/
