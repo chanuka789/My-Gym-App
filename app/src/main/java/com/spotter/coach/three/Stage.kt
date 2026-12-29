@@ -44,7 +44,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     private var swap: SwapChain? = null; private var helper: UiHelper? = null; private var display: DisplayHelper? = null; private var target: TextureView? = null
     private var machine: FilamentAsset? = null; private var machineId = ""; private var nodes = IntArray(0); private var rest = arrayOf<FloatArray>()
     private var clip: Clip? = null; private var personShown = false; private var current: Scene3D? = null; private var job: Job? = null
-    private var time = 0f; private var last = 0L; private var running = false
+    private var time = 0f; private var last = 0L; private var running = false; private var fresh = -1
     private val cur = FloatArray(3); private val q = FloatArray(4); private val t = FloatArray(3); private val sc = FloatArray(3); private val m = FloatArray(16)
 
     private suspend fun bytes(path: String): ByteBuffer = withContext(Dispatchers.IO) { context.assets.open(path).use { s -> val a = s.readBytes(); ByteBuffer.allocateDirect(a.size).order(ByteOrder.nativeOrder()).put(a).apply { flip() } } }
@@ -59,6 +59,8 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     /** This phone, Android version and app version have already shown 3D without a problem. */
     private val phone = "${android.os.Build.FINGERPRINT.hashCode()}-${com.spotter.coach.BuildConfig.VERSION_CODE}"
     private fun mark(on: Boolean) { memory.edit(commit = true) { putBoolean("starting", on) } }
+    /** For a phone where the 3D looks wrong without any error. The other graphics method is used from the next start of the app. */
+    fun switchMethod() { val other = if (memory.getInt("failures", 0) == 0) 1 else 0; memory.edit(commit = true) { clear(); putInt("failures", other) } }
     fun tryAgain() { memory.edit(commit = true) { clear() }; failed.value = false; current?.let { val s = it; current = null; show(s) }; target?.let { val t = it; target = null; attach(t) } }
 
     private suspend fun create(): Gl? {
@@ -101,6 +103,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     fun show(s: Scene3D, keepView: Boolean = false) {
         if (s == current) return
         val first = current == null || current?.equipment?.id != s.equipment.id; current = s; job?.cancel()
+        if (first) { ready.value = false; fresh = -1 } // the still picture hides the old machine until the new one is drawn
         job = scope.launch {
             val g = setup() ?: return@launch
             val c = withContext(Dispatchers.IO) { context.assets.open("clips/${s.clip}.bin").use { Clip.read(ByteBuffer.wrap(it.readBytes())) } }
@@ -113,6 +116,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
             }
             if (s.person != personShown) { if (s.person) g.scene.addEntities(g.avatar.entities) else g.scene.removeEntities(g.avatar.entities); personShown = s.person }
             clip = c; time = 0f; if (first || !keepView) orbit.frame(s.lo, s.hi, aspect, s.zoom, s.yaw, first)
+            if (!ready.value) fresh = 0
         }
     }
     fun reframe() { current?.let { orbit.frame(it.lo, it.hi, aspect, it.zoom, it.yaw, false) } }
@@ -167,7 +171,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
         orbit.step(dt); c.cursor(time, cur); pose(g, c); onFrame?.invoke(c.phaseAt(cur), c.breathAt(cur))
         val e = orbit.eye; g.camera.lookAt(e[0].toDouble(), e[1].toDouble(), e[2].toDouble(), orbit.cx.toDouble(), orbit.cy.toDouble(), orbit.cz.toDouble(), 0.0, 1.0, 0.0)
         if (com.spotter.coach.BuildConfig.EMULATOR) tune(g)
-        if (helper?.isReadyToRender == true && g.renderer.beginFrame(sw, now)) { g.renderer.render(g.view); g.renderer.endFrame(); if (shown == 2) ready.value = true; if (++shown == 25 && !proven) { proven = true; memory.edit { putBoolean("starting", false); putString("works", phone) } } }
+        if (helper?.isReadyToRender == true && g.renderer.beginFrame(sw, now)) { g.renderer.render(g.view); g.renderer.endFrame(); if (fresh >= 0 && ++fresh == 3) { ready.value = true; fresh = -1 }; if (++shown == 25 && !proven) { proven = true; memory.edit { putBoolean("starting", false); putString("works", phone) } } }
     }
     private fun pose(g: Gl, c: Clip) {
         val tm = g.engine.transformManager; tm.openLocalTransformTransaction()

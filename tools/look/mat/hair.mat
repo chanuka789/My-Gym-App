@@ -1,0 +1,43 @@
+// Hair strands as real geometry: long shine across the curls, darker near the skin.
+material {
+    name : hair,
+    parameters : [
+        { type : float3, name : color },
+        { type : float3, name : tip },
+        { type : float4, name : look }      // roughness, reflectance, anisotropy, light through the hair
+    ],
+    requires : [ uv0, color, tangents ],
+    shadingModel : lit,
+    customSurfaceShading : true,
+    flipUV : false,
+    culling : none,
+    doubleSided : false,
+    specularAmbientOcclusion : simple,
+    variantFilter : [ stereo, fog, ssr ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec4 v = getColor(); float t = getUV0().y;      // r: depth in the hair, g: strand variation
+        material.baseColor.rgb = mix(materialParams.color, materialParams.tip, t * t * 0.7) * (0.65 + 0.7 * v.g);
+        material.metallic = 0.0;
+        material.roughness = clamp(materialParams.look.x + (v.g - 0.5) * 0.2, 0.2, 1.0);
+        material.reflectance = materialParams.look.y;
+        material.anisotropy = materialParams.look.z;
+        material.anisotropyDirection = vec3(0.0, 1.0, 0.0);
+        material.ambientOcclusion = v.r;
+    }
+    vec3 surfaceShading(const MaterialInputs m, const ShadingData s, const LightData l) {
+        // Kajiya-Kay with two shifted highlights
+        vec3 t = normalize(getWorldTangentFrame()[1]); vec3 n = getWorldNormalVector(); vec3 vw = getWorldViewVector();
+        vec3 h = normalize(vw + l.l);
+        vec3 t1 = normalize(t + n * 0.10), t2 = normalize(t - n * 0.14);
+        float a = sqrt(max(0.0, 1.0 - pow(dot(t1, h), 2.0))), b = sqrt(max(0.0, 1.0 - pow(dot(t2, h), 2.0)));
+        float shine = pow(a, 80.0) * 0.016 + pow(b, 14.0) * 0.010;
+        float tl = sqrt(max(0.0, 1.0 - pow(dot(t, l.l), 2.0)));
+        float through = pow(clamp(dot(vw, -l.l), 0.0, 1.0), 6.0) * materialParams.look.w;
+        float wrap = clamp(dot(n, l.l) * 0.6 + 0.4, 0.0, 1.0);
+        vec3 c = m.baseColor.rgb * (tl * wrap * 0.31830989 + through) + vec3(shine) * wrap;
+        return c * l.colorIntensity.rgb * (l.colorIntensity.w * l.attenuation * mix(0.12, 1.0, l.visibility) * m.ambientOcclusion);
+    }
+}

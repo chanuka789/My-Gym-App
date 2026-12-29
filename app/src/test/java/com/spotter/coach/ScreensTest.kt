@@ -80,6 +80,10 @@ class ScreensTest {
         app.dao.sets(id).drop(1).dropLast(1).forEach { app.dao.update(it.copy(done = true)) }; val last = app.dao.sets(id).last(); app.workouts.setDone(last, true)
         if (app.catalog.ex(last.exerciseId)!!.rest > 0) assertEquals(app.catalog.title(app.catalog.ex(sets[0].exerciseId)!!), app.rest.state.value!!.next)
     }
+    @Test fun `the graphics method can be switched and switched back`() {
+        val m = app.getSharedPreferences("stage", android.content.Context.MODE_PRIVATE); m.edit().clear().commit(); val st = com.spotter.coach.three.Stage(app, emptyList())
+        st.switchMethod(); assertEquals(1, m.getInt("failures", 0)); st.switchMethod(); assertEquals(0, m.getInt("failures", 0)); m.edit().putInt("failures", 2).commit(); st.switchMethod(); assertEquals(0, m.getInt("failures", 0))
+    }
     @Test fun `an empty workout is not saved`() = runBlocking { val id = app.workouts.startWith(app.catalog.ex("plank")!!); assertFalse(app.workouts.finish(id)); assertNull(app.dao.session(id)) }
     @Test fun `history and plan day`() { fill(1); val s = runBlocking { app.dao.finishedSessions().first().first() }; val p = runBlocking { app.settings.prefs.first() }; val page = androidx.compose.runtime.mutableIntStateOf(0); show { val nav = rememberNavController(); if (page.intValue == 0) HistoryScreen(app, p, s.id, nav) else DayScreen(app, p, "B", nav) }; shot("40_history"); page.intValue = 1; shot("41_day") }
     @Test fun `coach chat with links`() {

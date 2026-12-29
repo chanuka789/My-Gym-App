@@ -1,5 +1,6 @@
 package com.spotter.coach.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -16,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.spotter.coach.BuildConfig
@@ -33,7 +36,7 @@ import java.time.LocalDate
 @Composable fun SettingsScreen(app: SpotterApp, p: Prefs, nav: NavHostController) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val ctx = LocalContext.current; val scope = rememberCoroutineScope(); val hasKey by app.settings.hasApiKey.collectAsStateWithLifecycle(false); var key by remember { mutableStateOf("") }; var keyMsg by remember { mutableStateOf<String?>(null) }; var msg by remember { mutableStateOf<String?>(null) }; var time by remember { mutableStateOf(false) }; var restore by remember { mutableStateOf<BackupFile?>(null) }
-    var granted by remember { mutableStateOf(setOf<String>()) }; LaunchedEffect(Unit) { granted = app.health.granted() }
+    var granted by remember { mutableStateOf(setOf<String>()) }; LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { granted = app.health.granted() } }
     fun set(f: (Prefs) -> Prefs) = scope.launch { app.settings.update(f); Notify.schedule(app, app.settings.prefs.first()) }
     val healthAsk = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted = it }
     val notifAsk = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -70,6 +73,8 @@ import java.time.LocalDate
             Spacer(Modifier.height(14.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Num("Age", p.age, 12..100, Modifier.weight(1f)) { v -> set { it.copy(age = v) } }; Num("Height, cm", p.heightCm, 100..230, Modifier.weight(1f)) { v -> set { it.copy(heightCm = v) } } }
             Toggle("Show weights in pounds (lb)", null, p.useLb) { v -> set { it.copy(useLb = v) } }; SoftButton("Start the 8 weeks again") { set { it.copy(planStart = LocalDate.now().toEpochDay()) }; msg = "Week 1 starts today." }
         } }
+        item { SectionTitle("3D pictures") }
+        item { Card { Txt("Does the 3D look wrong or stay empty? Switch to the other graphics method of your phone. Spotter closes and opens again. Your data stays.", T.small, Soft); Spacer(Modifier.height(12.dp)); SoftButton("Switch graphics") { app.stage.switchMethod(); restart(ctx) } } }
         item { SectionTitle("Backup") }
         item { Card { Txt("Save all workouts, weights and settings in one file, for example before you change your phone. Photos and your DeepSeek key are not included.", T.small, Soft); Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { SoftButton("Save backup") { save.launch("spotter-backup-${LocalDate.now()}.json") }; SoftButton("Restore") { load.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } } } }
         item { SectionTitle("About") }
@@ -79,4 +84,6 @@ import java.time.LocalDate
     restore?.let { b -> AlertDialog({ restore = null }, title = { Txt("Restore this backup?", T.h) }, text = { Txt("It has ${b.sessions.size} workouts from ${Fmt.day(b.createdAt)}. It replaces everything that is in the app now.", T.body, Soft) }, confirmButton = { BigButton("Restore") { restore = null; scope.launch { msg = runCatching { Backup.restore(app.dao, app.settings, b); Notify.schedule(app, app.settings.prefs.first()) }.fold({ "Your data is back." }, { "The backup could not be restored. Nothing was changed." }) } } }, dismissButton = { SoftButton("Cancel") { restore = null } }) }
     if (time) { val st = rememberTimePickerState(p.remindHour, p.remindMinute, true); AlertDialog({ time = false }, text = { TimeInput(st) }, confirmButton = { BigButton("Save") { set { it.copy(remindHour = st.hour, remindMinute = st.minute) }; time = false } }, dismissButton = { SoftButton("Cancel") { time = false } }) }
 }
+private fun restart(c: Context) { val i = c.packageManager.getLaunchIntentForPackage(c.packageName)?.component ?: return; c.startActivity(Intent.makeRestartActivityTask(i).setPackage(c.packageName)); Runtime.getRuntime().exit(0) }
+
 @Composable private fun Num(label: String, v: Int, r: IntRange, modifier: Modifier, on: (Int) -> Unit) { var t by remember(v) { mutableStateOf("$v") }; Column(modifier) { Txt(label, T.small, Soft); Spacer(Modifier.height(6.dp)); Field(t, { s -> t = s.filter(Char::isDigit).take(3); t.toIntOrNull()?.takeIf { it in r }?.let(on) }, label, number = true) } }

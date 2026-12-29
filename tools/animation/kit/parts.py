@@ -18,15 +18,23 @@ def back(m, hip=(0, .525, 0), pitch=0, h=.70, w=.30, up=.38, node="base", off=0)
 def base(m, pts, w=.07, y=.035):
     for a, b in pts: m.beam((a[0], y, a[1]), (b[0], y, b[1]), w, .06)
 def bench(m, hip, pitch=-90, L=1.22, up=.30, w=.28, node="base", th=.075): c = A(*hip) + rx(pitch) @ A(0, up, -BK - th / 2); m.box(c, (w, L, th), "pad", .03, rx(pitch), node); return c
-def dumbbell(m, node, size=1., optional=True):
-    m.node(node, optional=optional); m.cyl((0, 0, 0), (1, 0, 0), .0155, .15, "steel", node, 12); r = .058 * size
-    for s in (-1, 1): m.lathe([(0, -.036), (r * .86, -.036), (r, -.024), (r, .024), (r * .86, .036), (0, .036)], (s * .108, 0, 0), (1, 0, 0), "black", node, 8)
-def barbell(m, node="bar", plates=((.225, .045),), L=2.05, optional=False, hub=.66, pos=(0, .225, 0)):
-    m.node(node, pos, optional=optional); m.cyl((0, 0, 0), (1, 0, 0), .0145, L * .64, "steel", node, 14)
+def dumbbell(m, node, size=1., optional=True, pos=None, R=None):
+    """Rubber hex dumbbell with a knurled steel handle. pos, R: fixed place inside an existing node."""
+    if pos is None: m.node(node, optional=optional); pos = (0, 0, 0)
+    pos = A(*pos); R = np.eye(3) if R is None else R; ax = R @ A(1, 0, 0); r = .052 * size; w = .068 + .012 * (size - 1)
+    if LOD[0]: m.cyl(pos, ax, .0155, .15, "knurl", node)
+    else: m.lathe([(.0135, -.076), (.0135, -.062), (.0150, -.045), (.0168, 0), (.0150, .045), (.0135, .062), (.0135, .076)], pos, ax, "knurl", node, 20)
     for s in (-1, 1):
-        m.cyl((s * (hub + .19), 0, 0), (1, 0, 0), .025, .38, "steel", node, 16); m.cyl((s * hub, 0, 0), (1, 0, 0), .037, .02, "steel", node, 16); x = hub + .012
+        if not LOD[0]: m.cyl(pos + ax * s * .0715, ax, .021, .006, "steel", node, 20)
+        m._prism(pos + ax * s * .074, ax * s, r, w, 6, "black", node, .006 * size)
+def barbell(m, node="bar", plates=((.225, .045),), L=2.05, optional=False, hub=.66, pos=(0, .225, 0)):
+    """Olympic bar: knurled shaft with smooth rings, turning sleeves, plates and spring clips."""
+    m.node(node, pos, optional=optional); k = L * .32
+    for a, b, mt in ((-k, -.43, "knurl"), (-.43, -.42, "steel"), (-.42, -.12, "knurl"), (-.12, .12, "steel"), (.12, .42, "knurl"), (.42, .43, "steel"), (.43, k, "knurl")): m.cyl(((a + b) / 2, 0, 0), (1, 0, 0), .0142 if mt == "steel" else .0145, b - a, mt, node, 18, .0005)
+    for s in (-1, 1):
+        m.cyl((s * (hub + .19), 0, 0), (1, 0, 0), .025, .38, "steel", node, 26); m.cyl((s * hub, 0, 0), (1, 0, 0), .037, .02, "steel", node, 28); m.cyl((s * (hub + .3802), 0, 0), (1, 0, 0), .0185, .004, "bolt", node, 20); x = hub + .012
         for r, t in plates: m.plate((s * (x + t / 2), 0, 0), (s, 0, 0), r, t, node); x += t + .003
-        m.cyl((s * (x + .02), 0, 0), (1, 0, 0), .036, .03, "black", node, 16)
+        m.cyl((s * (x + .014), 0, 0), (1, 0, 0), .040, .022, "black", node, 28); m.box((s * (x + .014), .045, 0), (.018, .020, .026), "black", .004, None, node, solid=False); m.cyl((s * (x + .014), .053, .018), (0, 0, 1), .005, .028, "yellow", node, 14)
 def dhandle(m, node, optional=True):
     """Single handle. Grip along x, strap toward +z."""
     m.node(node, optional=optional); m.cyl((0, 0, 0), (1, 0, 0), .0165, .13, "rubber", node, 14)

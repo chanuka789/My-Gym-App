@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.spotter.coach.SpotterApp
@@ -41,7 +43,11 @@ import java.time.LocalTime
 
 private val DAY = listOf("M", "T", "W", "T", "F", "S", "S")
 
-@Composable fun rememberHealth(app: SpotterApp): HealthDay? { val h by produceState<HealthDay?>(null) { value = runCatching { app.health.today() }.getOrNull() }; return h }
+/** Watch data. It is read again each time the user comes back to the app. */
+@Composable fun rememberHealth(app: SpotterApp): HealthDay? {
+    var visit by remember { mutableIntStateOf(0) }; LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { visit++ }
+    val h by produceState<HealthDay?>(null, visit) { runCatching { app.health.today() }.onSuccess { value = it } }; return h
+}
 
 @Composable fun TodayScreen(app: SpotterApp, p: Prefs, nav: NavHostController) {
     val scope = rememberCoroutineScope(); val c = app.catalog; val today = LocalDate.now(); val active by app.dao.activeSession().collectAsStateWithLifecycle(null); val finished by app.dao.finishedSessions().collectAsStateWithLifecycle(emptyList()); val health = rememberHealth(app)

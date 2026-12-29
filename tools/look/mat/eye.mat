@@ -1,0 +1,17 @@
+material {
+    name : eye,
+    parameters : [ { type : sampler2d, name : baseMap }, { type : float4, name : look } ],
+    requires : [ uv0, color ],
+    shadingModel : lit, flipUV : false, specularAmbientOcclusion : simple,
+    variantFilter : [ stereo, fog, ssr ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec4 v = getColor();
+        material.baseColor.rgb = texture(materialParams_baseMap, getUV0()).rgb * materialParams.look.x * v.r;
+        material.metallic = 0.0; material.roughness = 0.35; material.reflectance = 0.45;
+        material.clearCoat = 1.0; material.clearCoatRoughness = 0.03;
+        material.ambientOcclusion = v.r;
+    }
+}

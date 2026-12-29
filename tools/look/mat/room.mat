@@ -1,0 +1,62 @@
+// The gym room. Its light was calculated once by a path tracer (lightMap, or vertex colour for small objects).
+// A person or machine in front of the lamps takes light away again: real-time shadow + contact shade.
+material {
+    name : room,
+    parameters : [
+        { type : sampler2d, name : baseMap },
+        { type : sampler2d, name : nraMap },
+        { type : sampler2d, name : lightMap },
+        { type : float3, name : color },
+        { type : float4, name : tile },
+        { type : float4, name : look },
+        { type : float4, name : look2 },
+        { type : float3, name : glow },
+        { type : float4, name : bake },     // brightness, shadow strength, contact strength, 0 = light map, 1 = vertex light night, 2 = vertex light day
+        { type : float4, name : macro }     // scale and strength of a second, larger pattern against repetition
+    ],
+    requires : [ uv0, uv1, color ],
+    shadingModel : lit,
+    customSurfaceShading : true,
+    flipUV : false,
+    specularAntiAliasing : true,
+    specularAntiAliasingVariance : 0.15,
+    specularAntiAliasingThreshold : 0.15,
+    specularAmbientOcclusion : simple,
+    variantFilter : [ stereo, fog, skinning, ssr ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        vec2 uv = getUV0() * materialParams.tile.xy + materialParams.tile.zw;
+        vec4 nra = texture(materialParams_nraMap, uv);
+        vec3 photo = texture(materialParams_baseMap, uv).rgb;
+        if (materialParams.macro.y > 0.0) {
+            vec2 u2 = vec2(uv.y, -uv.x) * materialParams.macro.x + 0.37;
+            photo = mix(photo, texture(materialParams_baseMap, u2).rgb, materialParams.macro.y);
+            nra = mix(nra, texture(materialParams_nraMap, u2), materialParams.macro.y);
+        }
+        vec3 n; n.xy = (nra.xy * 2.0 - 1.0) * materialParams.look.x; n.z = sqrt(max(0.05, 1.0 - dot(n.xy, n.xy)));
+        material.normal = normalize(n);
+        prepareMaterial(material);
+        vec3 base = materialParams.color * mix(vec3(1.0), photo * 2.0, materialParams.look.w);
+        vec4 v = getColor(); vec3 light;
+        if (materialParams.bake.w < 0.5) { light = texture(materialParams_lightMap, getUV1()).rgb; light = light * light * 4.0; }
+        else { float l = materialParams.bake.w < 1.5 ? v.r : v.g; light = vec3(l * l * 4.0); }
+        light *= materialParams.bake.x;
+        // small bumps catch the lamps above
+        light *= clamp(1.0 + (n.x * 0.25 + n.y * 0.35) * materialParams.look.x, 0.5, 1.5);
+        float contact = 1.0;
+        if (frameUniforms.aoSamplingQualityAndEdgeDistance >= 0.0)
+            contact = textureLod(sampler0_ssao, vec3(uvToRenderTargetUV(getNormalizedPhysicalViewportCoord().xy), 0.0), 0.0).r;
+        contact = mix(1.0, contact, materialParams.bake.z);
+        float metal = materialParams.look2.x;
+        material.baseColor.rgb = base * metal;
+        material.metallic = metal;
+        material.roughness = clamp(nra.b * materialParams.look.y + materialParams.look.z, 0.05, 1.0);
+        material.reflectance = materialParams.look2.y;
+        material.ambientOcclusion = min(nra.a, contact);
+        material.emissive = vec4(base * light * (1.0 - metal) * contact * nra.a + materialParams.glow, 0.0);
+    }
+    vec3 surfaceShading(const MaterialInputs m, const ShadingData s, const LightData l) {
+        return -m.emissive.rgb * ((1.0 - l.visibility) * materialParams.bake.y * smoothstep(0.02, 0.35, l.NdotL));
+    }
+}

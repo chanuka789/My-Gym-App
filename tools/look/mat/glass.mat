@@ -1,0 +1,13 @@
+material {
+    name : glass,
+    parameters : [ { type : float4, name : color }, { type : float, name : rough } ],
+    shadingModel : lit, blending : transparent, culling : none, depthWrite : false, flipUV : false,
+    variantFilter : [ stereo, fog, ssr ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(materialParams.color.rgb * materialParams.color.a, materialParams.color.a);
+        material.metallic = 0.0; material.roughness = materialParams.rough; material.reflectance = 0.6;
+    }
+}
