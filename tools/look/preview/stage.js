@@ -12,7 +12,7 @@ async function surface(key, d, kind = 'surface', th = 0) {
   if (kind === 'glass') { f4('color', d.color); m.setFloatParameter('rough', d.rough); return m }
   const nm = d.themed ? d.tex + (th ? '_day' : '_night') : d.tex; await tx('baseMap', nm + '_c', true); await tx('nraMap', (d.normal || d.tex) + '_n', false); m.setFloat3Parameter('color', pick(d.color)); f4('look', d.look); f4('look2', d.look2);
   if (kind === 'skin') { await tx('poreMap', 'pore_n', false); m.setFloat3Parameter('scatter', d.scatter); return m }
-  if (kind === 'cloth') { await tx('weaveMap', d.weave + '_n', false); await tx('weaveCol', d.weave + '_c', true); m.setFloat3Parameter('sheen', d.sheen); return m }
+  if (kind === 'cloth') { await tx('weaveMap', d.weave + '_n', false); await tx('weaveCol', d.weave + '_c', true); m.setFloat3Parameter('sheen', d.sheen); m.setFloatParameter('lift', d.lift || 0); return m }
   const k = d.k ?? 4; f4('tile', [d.tile[0] * k, d.tile[1] * k, 0, 0]); m.setFloat3Parameter('glow', pick(d.glow || [0, 0, 0]));
   if (kind === 'room') { const L = look.themes[theme]; m.setTextureParameter('lightMap', await T(th ? 'light_day' : 'light_night', false), clampS()); f4('macro', [...(d.macro || [0, 0]), 0, 0]); f4('bake', [L.room, L.shadow, L.contact, d.points ? 1 + th : 0]) }
   return m

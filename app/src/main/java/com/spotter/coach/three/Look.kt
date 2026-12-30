@@ -58,7 +58,7 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
         m.setParameter("baseMap", texture(base + "_c", true), repeat); m.setParameter("nraMap", texture((d.text("normal") ?: tex) + "_n", false), repeat); m.v3("color", d.pick("color")); m.v4("look", d.nums("look")); m.v4("look2", d.nums("look2"))
         when (kind) {
             "skin" -> { m.setParameter("poreMap", texture("pore_n", false), repeat); m.v3("scatter", d.nums("scatter")) }
-            "cloth" -> { val w = d.text("weave"); m.setParameter("weaveMap", texture(w + "_n", false), repeat); m.setParameter("weaveCol", texture(w + "_c", true), repeat); m.v3("sheen", d.nums("sheen")) }
+            "cloth" -> { val w = d.text("weave"); m.setParameter("weaveMap", texture(w + "_n", false), repeat); m.setParameter("weaveCol", texture(w + "_c", true), repeat); m.v3("sheen", d.nums("sheen")); m.setParameter("lift", d.num("lift", 0f)) }
             else -> {
                 val t = d.nums("tile")!!; m.setParameter("tile", t[0] * k, t[1] * k, 0f, 0f); m.v3("glow", d.pick("glow") ?: ZERO)
                 if (kind == "room") { val l = theme(); m.setParameter("lightMap", texture(if (dark) "light_night" else "light_day", false), clamp); val o = d.nums("macro") ?: ZERO; m.setParameter("macro", o[0], o[1], 0f, 0f); m.setParameter("bake", l.num("room", 1f), l.num("shadow", .85f) * if (hard) .55f else 1f, l.num("contact", .9f), if (points) if (dark) 1f else 2f else 0f) }

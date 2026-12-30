@@ -9,7 +9,8 @@ material {
         { type : float3, name : color },
         { type : float3, name : sheen },
         { type : float4, name : look },     // fold strength, weave repeats, weave strength, roughness bias
-        { type : float4, name : look2 }     // amount of weave colour, unused...
+        { type : float4, name : look2 },    // amount of weave colour, unused...
+        { type : float, name : lift }       // metres towards the camera
     ],
     requires : [ uv0, uv1, color ],
     shadingModel : cloth,
@@ -18,6 +19,14 @@ material {
     multiBounceAmbientOcclusion : true,
     doubleSided : true,
     variantFilter : [ stereo, fog, ssr ]
+}
+vertex {
+    // Clothes lie on top of each other with only a few millimetres between them. The upper one is drawn a little closer to the camera, exactly along
+    // the line of sight. So its shape on the screen stays the same, but nothing from below comes through.
+    void materialVertex(inout MaterialVertexInputs material) {
+        vec3 d = getWorldCameraPosition() - material.worldPosition.xyz;
+        material.worldPosition.xyz += d * (materialParams.lift / max(length(d), 0.2));
+    }
 }
 fragment {
     // Phones calculate with 16-bit numbers here. A pixel at the edge of an object can lie a little outside of it, and its values are then far too big.
