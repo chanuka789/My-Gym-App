@@ -8,10 +8,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Brush
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -64,51 +61,47 @@ fun NavHostController.tab(route: String) {
     else navigate(route) { popUpTo("today") { saveState = between }; launchSingleTop = true; restoreState = between }
 }
 
-/** Screens lie on top of each other like cards. Going back moves the upper card away, and the back gesture moves it together with the finger. */
-/** The direction of the last page change. It is set when a change starts and read while it is drawn. */
-private object Way { var back = false }
-
-@Composable private fun AnimatedContentScope.Sheet(content: @Composable () -> Unit) {
-    val leaves = transition.targetState == EnterExitState.PostExit; val away by transition.animateFloat({ tween(340, easing = FastOutSlowInEasing) }, label = "away") { if (it == EnterExitState.Visible) 0f else 1f }
-    Box(Modifier.fillMaxSize().graphicsLayer { if (away > 0f && Way.back == leaves) { shape = RoundedCornerShape((36 * minOf(1f, away * 6)).dp); clip = true; shadowElevation = 18.dp.toPx() } }.studio()) { content(); if (away > .001f) Box(Modifier.fillMaxSize().drawBehind { if (Way.back != leaves) drawRect(Color.Black.copy(.20f * away)) }) }
-}
-
 @Composable fun Root(app: SpotterApp, p: Prefs, route: MutableStateFlow<String?>) {
     if (!p.onboarded) return Onboarding(app)
     val nav = rememberNavController(); val entry by nav.currentBackStackEntryAsState(); val here = entry?.destination?.route ?: "today"; val onTab = TABS.any { it.route == here }
     val wanted by route.collectAsStateWithLifecycle()
     LaunchedEffect(wanted, entry != null) { val w = wanted; if (w != null && entry != null) { if (TABS.any { it.route == w }) nav.tab(w) else if (nav.graph.any { it.route == w || it.route?.contains("{") == true && it.route?.substringBefore("/{") == w.substringBefore("/") && w.count { c -> c == '/' } == 1 }) nav.navigate(w) { launchSingleTop = true }; route.value = null } }
-    val glass = rememberLayerBackdrop()
+    val glass = rememberLayerBackdrop(); DisposableEffect(Unit) { Way.reset(); onDispose { Way.reset() } }
     Box(Modifier.fillMaxSize().background(Night)) {
-        Box(Modifier.fillMaxSize().then(if (onTab) Modifier.layerBackdrop(glass) else Modifier).studio()) {
-            fun tab(e: androidx.navigation.NavBackStackEntry) = TABS.indexOfFirst { it.route == e.destination.route }
-            val go = tween<IntOffset>(380, easing = CubicBezierEasing(.22f, .9f, .24f, 1f)); val back = tween<IntOffset>(340, easing = FastOutSlowInEasing)
-            NavHost(nav, "today", Modifier.fillMaxSize(),
-                enterTransition = { Way.back = false; val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(go) { it } },
-                exitTransition = { if (tab(initialState) >= 0 && tab(targetState) >= 0) fadeOut(tween(130)) else slideOutHorizontally(go) { -it / 4 } },
-                popEnterTransition = { Way.back = true; val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(back) { -it / 4 } },
-                popExitTransition = { if (tab(initialState) >= 0 && tab(targetState) >= 0) fadeOut(tween(130)) else slideOutHorizontally(back) { it } }) {
-                composable("today") { Sheet { TodayScreen(app, p, nav) } }
-                composable("guide") { Sheet { GuideScreen(app, nav) } }
-                composable("coach") { Sheet { CoachScreen(app, nav) } }
-                composable("progress") { Sheet { ProgressScreen(app, p, nav) } }
-                composable("equipment/{id}") { Sheet { EquipmentScreen(app, it.arguments?.getString("id").orEmpty(), nav) } }
-                composable("exercise/{id}") { Sheet { ExerciseScreen(app, it.arguments?.getString("id").orEmpty(), nav) } }
-                composable("session") { Sheet { SessionScreen(app, p, nav) } }
-                composable("day/{key}") { Sheet { DayScreen(app, p, it.arguments?.getString("key").orEmpty(), nav) } }
-                composable("history/{id}") { Sheet { HistoryScreen(app, p, it.arguments?.getString("id")?.toLongOrNull() ?: 0, nav) } }
-                composable("health/{date}") { Sheet { HealthScreen(app, p, it.arguments?.getString("date").orEmpty(), nav) } }
-                composable("heart") { Sheet { HeartScreen(app, p, nav) } }
-                composable("settings") { Sheet { SettingsScreen(app, p, nav) } }
+        val below = tabOf(nav, here)
+        Box(Modifier.fillMaxSize().then(if (onTab || Way.tabs > 0) Modifier.layerBackdrop(glass) else Modifier).studio()) {
+            fun tab(e: NavBackStackEntry) = TABS.indexOfFirst { it.route == e.destination.route }
+            // Cards are moved by the pages themselves (ui/Pages.kt). Only a tap on the menu bar uses a short fade.
+            fun AnimatedContentTransitionScope<NavBackStackEntry>.enter(back: Boolean, edge: Int = -1): EnterTransition {
+                val a = tab(initialState); val b = tab(targetState); Way.start(back, edge, a, b)
+                return if (Way.fade) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else EnterTransition.None
+            }
+            fun AnimatedContentTransitionScope<NavBackStackEntry>.exit(back: Boolean, edge: Int = -1): ExitTransition { Way.start(back, edge, tab(initialState), tab(targetState)); return if (Way.fade) fadeOut(tween(130)) else ExitTransition.None }
+            NavHost(nav, "today", Modifier.fillMaxSize(), enterTransition = { enter(false) }, exitTransition = { exit(false) }, popEnterTransition = { enter(true) }, popExitTransition = { exit(true) }, predictivePopEnterTransition = { enter(true, it) }, predictivePopExitTransition = { exit(true, it) }) {
+                fun page(route: String, content: @Composable (NavBackStackEntry) -> Unit) = composable(route) { e -> Sheet(e.id, { entry?.id }, TABS.any { it.route == route }, route != "exercise/{id}") { content(e) } }
+                fun NavBackStackEntry.text(key: String) = arguments?.getString(key).orEmpty()
+                page("today") { TodayScreen(app, p, nav) }
+                page("guide") { GuideScreen(app, nav) }
+                page("coach") { CoachScreen(app, nav) }
+                page("progress") { ProgressScreen(app, p, nav) }
+                page("equipment/{id}") { EquipmentScreen(app, it.text("id"), nav) }
+                page("exercise/{id}") { ExerciseScreen(app, it.text("id"), nav) }
+                page("session") { SessionScreen(app, p, nav) }
+                page("day/{key}") { DayScreen(app, p, it.text("key"), nav) }
+                page("history/{id}") { HistoryScreen(app, p, it.text("id").toLongOrNull() ?: 0, nav) }
+                page("health/{date}") { HealthScreen(app, p, it.text("date"), nav) }
+                page("heart") { HeartScreen(app, p, nav) }
+                page("settings") { SettingsScreen(app, p, nav) }
             }
         }
-        // keeps the clock and battery readable above moving content
-        if (here != "exercise/{id}") Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(0f to Night.copy(.82f), .55f to Night.copy(.55f), 1f to Night.copy(0f))))
-        CompositionLocalProvider(LocalGlass provides glass) {
-            AnimatedVisibility(onTab && Chrome.bar && !imeOpen(), Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomBar(here) { nav.tab(it) } }
-        }
+        if (below != null) OnLowerPage(onTab) { CompositionLocalProvider(LocalGlass provides glass) {
+            AnimatedVisibility(Chrome.bar && !imeOpen(), Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) { BottomBar(below) { nav.tab(it) } }
+        } }
     }
 }
+
+/** The tab that the menu bar shows. While a page lies on top, it is the tab directly below that page, or null. */
+private fun tabOf(nav: NavHostController, here: String): String? = (if (TABS.any { it.route == here }) here else nav.previousBackStackEntry?.destination?.route)?.takeIf { r -> TABS.any { it.route == r } }
 
 @Composable private fun imeOpen() = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
 

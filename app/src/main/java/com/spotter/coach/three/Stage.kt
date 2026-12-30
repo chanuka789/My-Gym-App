@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** What the stage should show. [made] is a movement that the coach made; it is used instead of the file [clip]. */
 data class Scene3D(val equipment: Equipment, val clip: String, val person: Boolean, val lo: List<Float>, val hi: List<Float>, val yaw: Float, val zoom: Float = 1f, val made: Clip? = null, val sound: Snd? = null)
@@ -39,7 +40,8 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     private val handler by lazy { Handler(thread.looper) }
     private val scope by lazy { CoroutineScope(SupervisorJob() + handler.asCoroutineDispatcher("stage")) }
     val orbit = Orbit()
-    val ready = MutableStateFlow(false); val failed = MutableStateFlow(false)
+    /** The place on the screen that shows the wanted scene. Until then a page shows its still picture. */
+    val ready = MutableStateFlow<TextureView?>(null); val failed = MutableStateFlow(false)
     @Volatile var playing = true; @Volatile var speed = 1f; @Volatile var scrub = -1f
     /** Called on every frame with phase 0..1 and breath: 0 = out, 1 = in, 2 = steady. */
     @Volatile var onFrame: ((phase: Float, breath: Int) -> Unit)? = null
@@ -79,25 +81,29 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     /** Load everything before the first 3D screen is opened. */
     fun prepare() { scope.launch { setup() } }
 
-    // A graphics driver problem ends the whole app and cannot be caught. So the stage leaves a mark before it starts and removes it
-    // after the first pictures. If the mark is still there next time, it uses the other graphics method, and after that still pictures.
-    private val memory by lazy { context.getSharedPreferences("stage", Context.MODE_PRIVATE) }; private var proven = false
+    // A problem in a graphics driver ends the whole app and cannot be caught. So the stage leaves a mark while the driver starts and while it draws
+    // the very first pictures. A mark that is still there at the next start means that the app ended just then. After two such ends it uses the other
+    // graphics method, and after that still pictures. Closing the app at any other moment does not count.
+    private val memory by lazy { context.getSharedPreferences("stage", Context.MODE_PRIVATE).also { m -> if (m.getInt("version", 0) != BuildConfig.VERSION_CODE) m.edit(commit = true) { clear(); putInt("version", BuildConfig.VERSION_CODE) } } }
     /** This phone, Android version and app version have already shown 3D without a problem. */
-    private val phone = "${android.os.Build.FINGERPRINT.hashCode()}-${BuildConfig.VERSION_CODE}"
-    private fun mark(on: Boolean) { memory.edit(commit = true) { putBoolean("starting", on) } }
-    /** For a phone where the 3D looks wrong without any error. The other graphics method is used from the next start of the app. */
-    fun switchMethod() { val other = if (memory.getInt("failures", 0) == 0) 1 else 0; memory.edit(commit = true) { clear(); putInt("failures", other) } }
-    fun tryAgain() { memory.edit(commit = true) { clear() }; failed.value = false; current?.let { val s = it; current = null; show(s) }; start() }
+    private val phone = "${android.os.Build.FINGERPRINT.hashCode()}-${BuildConfig.VERSION_CODE}"; private var proven = false; private var marked = false
+    private fun mark(on: Boolean) { if (marked == on) return; marked = on; memory.edit(commit = true) { putBoolean("starting", on) } }
+    /** For a phone where the 3D looks wrong. The other graphics method is used from the next start of the app. */
+    fun switchMethod() { val other = if (memory.getInt("method", 0) == 0) 1 else 0; memory.edit(commit = true) { clear(); putInt("version", BuildConfig.VERSION_CODE); putInt("method", other) } }
+    /** The engine runs, but its pictures are wrong. Only a new start of the app can help. */
+    val needsRestart get() = gl != null && failed.value
+    fun tryAgain() { memory.edit(commit = true) { clear(); putInt("version", BuildConfig.VERSION_CODE) }; failed.value = false; current?.let { val s = it; current = null; show(s) }; start() }
+    /** How the pictures are made, for the settings page. */
+    fun about() = listOfNotNull(if (memory.getInt("method", 0) == 0) "OpenGL" else "Vulkan", Chip.name, if (memory.getBoolean("safe", false)) "simple drawing" else null, "level ${memory.getInt("step", 0)}", if (rate > 0) "${rate.roundToInt()} pictures per second" else null).joinToString("  ·  ")
 
     private suspend fun create(): Gl? {
-        if (memory.getBoolean("starting", false)) memory.edit(commit = true) { putInt("failures", memory.getInt("failures", 0) + 1); putBoolean("starting", false) }
-        val failures = memory.getInt("failures", 0); if (failures > 1) { failed.value = true; return null }
+        val method = method(memory); if (method > 1) { failed.value = true; return null }; step = memory.getInt("step", 0); safe = memory.getBoolean("safe", false)
         return try {
             val t0 = System.nanoTime(); Utils.init(); Gltfio.init(); proven = memory.getString("works", "") == phone; if (!proven) mark(true)
-            val engine = Engine.Builder().backend(if (failures == 0) Engine.Backend.OPENGL else Engine.Backend.VULKAN).build(); val g = Gl(engine); val em = EntityManager.get()
+            val engine = Engine.Builder().backend(if (method == 0) Engine.Backend.OPENGL else Engine.Backend.VULKAN).build(); val g = Gl(engine); val em = EntityManager.get()
             g.renderer = engine.createRenderer(); g.scene = engine.createScene(); g.view = engine.createView(); g.camera = engine.createCamera(em.create()); g.camera.setExposure(1f); g.view.scene = g.scene; g.view.camera = g.camera
             val text = String(read("stage/look.json").let { b -> ByteArray(b.remaining()).also(b::get) }); g.look = Look(engine, g.scene, g.view, text, ::bytes)
-            fetch(g.look.files(dark) + listOf("stage/room.glb", "stage/avatar.glb")); g.look.light(dark, quality)
+            fetch(g.look.files(dark) + listOf("stage/room.glb", "stage/avatar.glb")); g.look.light(dark, quality, step, safe)
             cloth = runCatching { Cloth.read(read("stage/cloth.bin")) }.getOrNull(); wTee = FloatArray((cloth?.tee ?: 0) + 1); wShorts = FloatArray(cloth?.shorts ?: 0); runCatching { orbit.rooms = Rooms.read(read("stage/rooms.bin")) }
             g.loader = AssetLoader(engine, UbershaderProvider(engine), em); g.resources = ResourceLoader(engine)
             val room = checkNotNull(two(g, "stage/room.glb")); yield(); paint(g, room.second.flatMap { it.entities.asList() }.toIntArray(), "r_"); val rm = engine.renderableManager
@@ -112,7 +118,7 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
             g.body = bodies[0]; g.twin = bodies[1]; g.pelvis = jointNames.indexOf("pelvis"); val tm = engine.transformManager
             g.restT = Array(jointNames.size) { val f = FloatArray(16); if (g.body.joints[it] != 0) tm.getTransform(tm.getInstance(g.body.joints[it]), f); floatArrayOf(f[12], f[13], f[14]) }
             g.eyeRest = Array(g.body.eyes.size) { val f = FloatArray(16); tm.getTransform(tm.getInstance(g.body.eyes[it]), f); f }
-            android.util.Log.i("Spotter3D", "stage ready in ${(System.nanoTime() - t0) / 1_000_000} ms, ${if (failures == 0) "OpenGL" else "Vulkan"}"); gl = g; g
+            android.util.Log.i("Spotter3D", "stage ready in ${(System.nanoTime() - t0) / 1_000_000} ms, ${if (method == 0) "OpenGL" else "Vulkan"}, step $step${if (safe) ", simple" else ""}"); mark(false); gl = g; g
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { android.util.Log.e("Spotter3D", "3D is not available", e); failed.value = true; mark(false); null }
     }
 
@@ -125,13 +131,15 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     private fun paint(g: Gl, entities: IntArray, prefix: String) { val rm = g.engine.renderableManager; for (e in entities) { if (!rm.hasComponent(e)) continue; val r = rm.getInstance(e); for (i in 0 until rm.getPrimitiveCount(r)) { val n = rm.getMaterialInstanceAt(r, i).name; val x = g.look.instance(prefix + n); if (x != null) rm.setMaterialInstanceAt(r, i, x) else if (n != "mirror") android.util.Log.w("Spotter3D", "no material $prefix$n") } } }
 
     // ---------------------------------------------------------------- what is shown
-    fun theme(dark: Boolean) { if (this.dark == dark) return; this.dark = dark; scope.launch { gl?.let { g -> fetch(g.look.files(dark).filter { "light_" in it || "street" in it || "ibl" in it }); g.look.light(this@Stage.dark, quality); early.clear() } } }
-    fun quality(q: Quality) { if (quality == q) return; quality = q; scope.launch { gl?.let { it.look.light(dark, q) }; port?.resize() } }
+    fun theme(dark: Boolean) { if (this.dark == dark) return; this.dark = dark; scope.launch { gl?.let { g -> fetch(g.look.files(dark).filter { "light_" in it || "street" in it || "ibl" in it }); g.look.light(this@Stage.dark, quality, step, safe); early.clear() } } }
+    fun quality(q: Quality) { if (quality == q) return; quality = q; scope.launch { gl?.let { it.look.light(dark, q, step, safe) }; port?.resize() } }
+    /** The person chose the quality by hand, so an automatic choice from before is forgotten. */
+    fun freshQuality() { scope.launch { if (step == 0 && !safe) return@launch; step = 0; safe = false; memory.edit { remove("step"); remove("safe") }; guard.restart(); gl?.look?.quality(quality, 0, false); port?.resize() } }
 
     fun show(s: Scene3D, keepView: Boolean = false) {
         if (s == current) return
         val first = current == null || current?.equipment?.id != s.equipment.id; current = s
-        if (first) { ready.value = false } // the still picture hides the old machine until the new one is drawn
+        if (first) ready.value = null // the still picture hides the old machine until the new one is drawn
         scope.launch {
             job?.cancel(); job = launch {
                 if (first) fresh = -1; ears?.silence(); val g = setup() ?: return@launch
@@ -145,8 +153,8 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
                     g.scene.addEntities(all); tool = Tool(a, all, n1, n2, Array(n1.size) { FloatArray(16).also { f -> if (n1[it] != 0) tm.getTransform(tm.getInstance(n1[it]), f) } }); toolId = s.equipment.id
                 }
                 if (s.person != personShown) { for (b in listOf(g.body, g.twin)) if (s.person) g.scene.addEntities(b.all) else g.scene.removeEntities(b.all); personShown = s.person }
-                clip = c; time = 0f; phase0 = 0f; drawn = s; if (first || !keepView) orbit.frame(s.lo, s.hi, aspect, s.zoom, s.yaw, first)
-                if (!ready.value) fresh = 0
+                clip = c; time = 0f; phase0 = 0f; drawn = s; since = 0; if (first || !keepView) orbit.frame(s.lo, s.hi, aspect, s.zoom, s.yaw, first)
+                if (ready.value !== port?.view) fresh = 0
             }
         }
     }
@@ -160,42 +168,62 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
         override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) { handler.post { texture = st; w = width; h = height; resize() } }
         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) { handler.post { if (width != w || height != h) { w = width; h = height; resize() } } }
         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { handler.post { close(); texture = null; st.release() }; return false }
-        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+        override fun onSurfaceTextureUpdated(st: SurfaceTexture) { if (ready.value === view) guard.look(view) }
         /** Very sharp screens do not need every pixel: the picture is drawn a little smaller and enlarged by the screen. */
-        fun resize() { val st = texture ?: return; val g = gl; close(); if (w <= 0 || h <= 0) return; val f = min(1f, when { BuildConfig.EMULATOR -> 420f; quality == Quality.High -> 1440f; quality == Quality.Saver -> 720f; else -> 1080f } / w); st.setDefaultBufferSize(max(1, (w * f).toInt()), max(1, (h * f).toInt())); if (g != null) open(g) }
+        fun resize() { val st = texture ?: return; val g = gl; close(); if (w <= 0 || h <= 0) return; val (a, b) = size(); st.setDefaultBufferSize(a, b); if (g != null) open(g) }
         fun open(g: Gl) { val st = texture ?: return; if (swap != null || w <= 0 || h <= 0) return; val s = Surface(st); surface = s; swap = g.engine.createSwapChain(s) }
-        fun size(): Pair<Int, Int> { val f = min(1f, when { BuildConfig.EMULATOR -> 420f; quality == Quality.High -> 1440f; quality == Quality.Saver -> 720f; else -> 1080f } / w); return max(1, (w * f).toInt()) to max(1, (h * f).toInt()) }
+        fun size(): Pair<Int, Int> { val f = min(1f, when { BuildConfig.EMULATOR -> 420f; quality == Quality.High -> 1440f; quality == Quality.Saver || step > 2 -> 720f; step > 1 -> 800f; step > 0 -> 920f; else -> 1080f } / w); return max(1, (w * f).toInt()) to max(1, (h * f).toInt()) }
         fun close() { val g = gl; swap?.let { if (g != null) { g.engine.destroySwapChain(it); g.engine.flushAndWait() } }; swap = null; surface?.release(); surface = null }
     }
     @Volatile private var port: Port? = null
     fun attach(tv: TextureView) {
         val p = Port(tv); val old = port; port = p; tv.surfaceTextureListener = p
-        handler.post { old?.close() }; if (tv.isAvailable) tv.surfaceTexture?.let { p.onSurfaceTextureAvailable(it, tv.width, tv.height) }
+        handler.post { old?.close(); fresh = if (drawn != null && drawn == current) 0 else -1 }; if (tv.isAvailable) tv.surfaceTexture?.let { p.onSurfaceTextureAvailable(it, tv.width, tv.height) }
         scope.launch { setup() ?: return@launch; if (port === p) start() }
     }
-    fun detach(tv: TextureView) { val p = port ?: return; if (p.view !== tv) return; port = null; stop(); onFrame = null; handler.post { p.close() } }
+    fun detach(tv: TextureView) { ready.compareAndSet(tv, null); val p = port ?: return; if (p.view !== tv) return; port = null; stop(); onFrame = null; handler.post { p.close() } }
 
     /** The size message can arrive before the engine is ready, so this is also checked on every frame. */
     private fun fit(g: Gl, p: Port) { val (w, h) = p.size(); if (w == width && h == height) return; width = w; height = h; g.view.viewport = Viewport(0, 0, w, h); aspect = w.toFloat() / h; current?.let { orbit.frame(it.lo, it.hi, aspect, it.zoom, it.yaw, true) } }
 
     // ---------------------------------------------------------------- the clock
     private val loop = object : Choreographer.FrameCallback { override fun doFrame(now: Long) { if (!running) return; Choreographer.getInstance().postFrameCallback(this); frame(now) } }
-    private fun start() { if (running || port == null) return; running = true; handler.post { last = 0; Choreographer.getInstance().removeFrameCallback(loop); Choreographer.getInstance().postFrameCallback(loop) } }
-    private fun stop() { running = false; handler.post { ears?.silence() } }
+    private fun start() { if (running || port == null) return; running = true; handler.post { last = 0; since = 0; beat = 0; Choreographer.getInstance().removeFrameCallback(loop); Choreographer.getInstance().postFrameCallback(loop) } }
+    private fun stop() { running = false; handler.post { ears?.silence(); if (!proven) mark(false) } }
     fun pause() = stop()
     fun resume() { if (port != null && gl != null) start() }
 
-    private var shown = 0
+    /** Changes when the phone is too slow (step) or draws something wrong (safe). Both are remembered. */
+    private var step = 0; private var safe = false; private var shown = 0; private var beat = 0L; private var called = 0L; private var since = 0L; private var wanted = 0; private var made = 0; private var slow = 0; @Volatile private var rate = 0f
+    private val guard = Guard { what -> scope.launch { trouble(what) } }
+
+    /** Compares the pictures that were wanted with those that the graphics chip could make. Phones differ, so "Auto" finds the right amount of detail by itself. */
+    private fun pace(now: Long, ok: Boolean) {
+        if (since == 0L) { since = now; wanted = 0; made = 0; return }; wanted++; if (ok) made++; val span = now - since; if (span < 2_500_000_000L) return
+        val share = made / wanted.toFloat(); rate = made * 1e9f / span; since = now; wanted = 0; made = 0; if (quality != Quality.Auto || BuildConfig.EMULATOR) return
+        slow = if (share < .8f) slow + 1 else 0; if (slow < 2 || step >= 3) return
+        slow = 0; since = 0; step++; memory.edit { putInt("step", step) }; android.util.Log.i("Spotter3D", "too slow, now step $step"); gl?.look?.quality(quality, step, safe); port?.resize()
+    }
+    /** The picture on the screen was wrong. First only simple functions are used. If that does not help, the other graphics method comes with the next start of the app. */
+    private fun trouble(what: String) {
+        val g = gl ?: return; android.util.Log.w("Spotter3D", "wrong picture: $what")
+        if (!safe) { safe = true; memory.edit(commit = true) { putBoolean("safe", true) }; g.look.quality(quality, step, true); port?.resize() }
+        else { memory.edit(commit = true) { putBoolean("safe", false); putInt("method", memory.getInt("method", 0) + 1) }; stop(); failed.value = true }
+    }
+
     private fun frame(now: Long) {
-        val g = gl ?: return; val p = port ?: return; val gap = if (quality == Quality.Saver) 32_000_000L else 15_500_000L; if (now - lastDraw < gap) return // 60 pictures per second are enough, also on a 120 Hz screen
+        val g = gl ?: return; val p = port ?: return; val d = now - called; called = now; if (d in 1..60_000_000) beat = if (beat == 0L) d else min(beat + beat / 50, d)
+        val gap = if (quality == Quality.Saver) 32_000_000L else if (beat > 9_500_000L) beat * 6 / 10 else 15_500_000L; if (now - lastDraw < gap) return // about 60 pictures per second are enough, also on a 120 Hz screen
         if (p.swap == null) p.open(g); val sw = p.swap ?: return; val c = clip ?: return; val s = drawn ?: return; fit(g, p)
         val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(.1f); last = now; lastDraw = now
         if (scrub >= 0) time = scrub * c.seconds else if (playing) time += dt * speed
         orbit.step(dt); c.cursor(time, cur); val ph = c.phaseAt(cur); val br = c.breathAt(cur); val moving = if (dt > 0) abs(ph - phase0) / dt else 0f; phase0 = ph
-        life.step(dt, br, if (br == 2) .25f else min(1f, moving * 1.3f) * if (br == 0) .8f else .35f); mirrorOn = orbit.sees(MIRROR, aspect) && quality != Quality.Saver; g.view.setVisibleLayers(0xff, if (mirrorOn) 3 else 1)
+        life.step(dt, br, if (br == 2) .25f else min(1f, moving * 1.3f) * if (br == 0) .8f else .35f); mirrorOn = orbit.sees(MIRROR, aspect) && quality != Quality.Saver && step < 2 && !safe; g.view.setVisibleLayers(0xff, if (mirrorOn) 3 else 1)
         pose(g, c); onFrame?.invoke(ph, br); if (scrub < 0 && playing) ears?.moment(s, c, time, ph, br, dt) else ears?.silence()
         val e = orbit.eye; g.camera.setProjection(orbit.fov.toDouble(), aspect.toDouble(), .08, 40.0, Camera.Fov.VERTICAL); g.camera.lookAt(e[0].toDouble(), e[1].toDouble(), e[2].toDouble(), orbit.cx.toDouble(), orbit.cy.toDouble(), orbit.cz.toDouble(), 0.0, 1.0, 0.0)
-        if (g.renderer.beginFrame(sw, now)) { g.renderer.render(g.view); g.renderer.endFrame(); if (fresh >= 0 && ++fresh == 3) { ready.value = true; fresh = -1 }; if (++shown == 25 && !proven) { proven = true; memory.edit { putBoolean("starting", false); putString("works", phone) } } }
+        if (!proven && shown == 0) mark(true); val ok = g.renderer.beginFrame(sw, now); pace(now, ok); if (!ok) return
+        g.renderer.render(g.view); g.renderer.endFrame(); if (fresh >= 0 && ++fresh == 3) { ready.value = p.view; fresh = -1 }
+        if (++shown == 25 && !proven) { proven = true; marked = false; memory.edit { putBoolean("starting", false); putInt("ends", 0); putString("works", phone) } }
     }
 
     private val head by lazy { jointNames.indexOf("head") }
@@ -218,6 +246,11 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
     /** A very small extra turn: x = nod, y = turn. */
     private fun nudge(q: FloatArray, x: Float, y: Float) { val a = x / 2; val b = y / 2; val (qx, qy, qz, qw) = q; q[0] = qx + a * qw + (-b) * -qz; q[1] = qy + b * qw - a * qz; q[2] = qz + a * qy - b * qx; q[3] = qw - a * qx - b * qy }
     companion object {
+        /** 0 = OpenGL, 1 = Vulkan, 2 = still pictures. The next one is used after the app ended two times while the driver was starting. */
+        internal fun method(m: android.content.SharedPreferences): Int {
+            if (m.getBoolean("starting", false)) { val n = m.getInt("ends", 0) + 1; m.edit(commit = true) { putBoolean("starting", false); putInt("ends", if (n < 2) n else 0); if (n >= 2) putInt("method", m.getInt("method", 0) + 1) } }
+            return m.getInt("method", 0)
+        }
         const val MIRROR_Z = -6.2f; private val MIRROR = arrayOf(listOf(-5.2f, .3f, MIRROR_Z), listOf(5.2f, .3f, MIRROR_Z), listOf(5.2f, 2.8f, MIRROR_Z), listOf(-5.2f, 2.8f, MIRROR_Z))
         /** Too small to see in the mirror. */
         private val FAR_SKIP = setOf("m_fuzz", "m_hair_thin")

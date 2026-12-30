@@ -62,7 +62,7 @@ class ScreensTest {
         fill(1); val route = MutableStateFlow<String?>("exercise/plank"); root(route)
         fun see(t: String) = try { rule.waitUntil(8000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() } } catch (e: ComposeTimeoutException) { shot("99_nav"); throw AssertionError("not on screen: $t") }
         see("Start this exercise"); route.value = "no_such_screen"; rule.waitUntil(8000) { route.value == null }; see("Start this exercise"); route.value = "today"; see("Quick start"); runBlocking { app.workouts.startWith(app.catalog.ex("plank")!!) }; route.value = "session"; see("Finish"); rule.onNodeWithContentDescription("Back").performClick(); see("Workout running")
-        rule.onNodeWithText("Continue").performClick(); see("Finish"); rule.onNodeWithText("Guide").assertDoesNotExist(); route.value = "progress"; see("Personal bests"); rule.onNodeWithText("Guide").performClick(); see("Cardio"); rule.onNodeWithText("Today").performClick(); see("Workout running")
+        rule.onNodeWithText("Continue").performClick(); see("Finish"); rule.onNodeWithText("Guide").assertIsNotDisplayed(); route.value = "progress"; see("Personal bests"); rule.onNodeWithText("Guide").performClick(); see("Cardio"); rule.onNodeWithText("Today").performClick(); see("Workout running")
         listOf("Coach" to "Connect DeepSeek", "Guide" to "Cardio", "Progress" to "Personal bests", "Today" to "Workout running", "Guide" to "Cardio", "Today" to "Workout running").forEach { (tab, text) -> rule.onNodeWithText(tab).performClick(); see(text) }
     }
     @Test fun guide() {
@@ -88,7 +88,17 @@ class ScreensTest {
     }
     @Test fun `the graphics method can be switched and switched back`() {
         val m = app.getSharedPreferences("stage", android.content.Context.MODE_PRIVATE); m.edit().clear().commit(); val st = com.spotter.coach.three.Stage(app, emptyList())
-        st.switchMethod(); assertEquals(1, m.getInt("failures", 0)); st.switchMethod(); assertEquals(0, m.getInt("failures", 0)); m.edit().putInt("failures", 2).commit(); st.switchMethod(); assertEquals(0, m.getInt("failures", 0))
+        st.switchMethod(); assertEquals(1, m.getInt("method", 0)); st.switchMethod(); assertEquals(0, m.getInt("method", 0)); m.edit().putInt("method", 2).commit(); st.switchMethod(); assertEquals(0, m.getInt("method", 0))
+    }
+    @Test fun `only two crashes in a row change the graphics method`() {
+        val m = app.getSharedPreferences("stage", android.content.Context.MODE_PRIVATE); m.edit().clear().commit(); fun start() = com.spotter.coach.three.Stage.method(m)
+        fun crash() { m.edit().putBoolean("starting", true).commit() }
+        repeat(5) { assertEquals(0, start()) }; crash(); assertEquals(0, start()); assertEquals(0, start()); crash(); assertEquals(1, start()); assertEquals(1, start()); crash(); assertEquals(1, start()); crash(); assertEquals(2, start())
+    }
+    /** Version 2.0.0 counted a normal closing of the app as a crash and then used the other graphics method. A new version starts from the beginning. */
+    @Test fun `a new version forgets old graphics problems`() {
+        val m = app.getSharedPreferences("stage", android.content.Context.MODE_PRIVATE); m.edit().clear().putInt("failures", 1).putBoolean("starting", true).commit()
+        assertTrue(com.spotter.coach.three.Stage(app, emptyList()).about().startsWith("OpenGL")); assertFalse(m.contains("failures")); assertFalse(m.getBoolean("starting", false)); assertEquals(BuildConfig.VERSION_CODE, m.getInt("version", 0))
     }
     @Test fun `an empty workout is not saved`() = runBlocking { val id = app.workouts.startWith(app.catalog.ex("plank")!!); assertFalse(app.workouts.finish(id)); assertNull(app.dao.session(id)) }
     @Test fun `history and plan day`() { fill(1); val s = runBlocking { app.dao.finishedSessions().first().first() }; val p = runBlocking { app.settings.prefs.first() }; val page = androidx.compose.runtime.mutableIntStateOf(0); show { val nav = rememberNavController(); if (page.intValue == 0) HistoryScreen(app, p, s.id, nav) else DayScreen(app, p, "B", nav) }; both("40_history"); page.intValue = 1; shot("41_day") }

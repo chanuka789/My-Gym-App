@@ -25,12 +25,19 @@ material {
     variantFilter : [ stereo, fog, skinning, ssr ]
 }
 fragment {
+    // Phones calculate with 16-bit numbers here. A pixel at the edge of an object can lie a little outside of it, and its values are then far too big.
+    // Every value is limited where it comes in, and "finish" checks the result again. One broken pixel is enough to make the whole picture flash.
+    bool broken(highp vec3 c) { return any(equal(floatBitsToUint(c) & uvec3(0x7F800000u), uvec3(0x7F800000u))); }
+    bool isBroken;
+    // The engine ends every material with: color.rgb = min(color.rgb, MEDIUMP_FLT_MAX);
+    #undef MEDIUMP_FLT_MAX
+    #define MEDIUMP_FLT_MAX (isBroken = broken(color.rgb), vec3(20.0))); color.rgb = isBroken ? material.baseColor.rgb * 0.25 : max(color.rgb, vec3(0.0)
     void material(inout MaterialInputs material) {
-        vec2 uv = getUV0() * materialParams.tile.xy + materialParams.tile.zw;
+        highp vec2 uv = getUV0() * materialParams.tile.xy + materialParams.tile.zw;
         vec4 nra = texture(materialParams_nraMap, uv);
         vec3 photo = texture(materialParams_baseMap, uv).rgb;
         if (materialParams.macro.y > 0.0) {
-            vec2 u2 = vec2(uv.y, -uv.x) * materialParams.macro.x + 0.37;
+            highp vec2 u2 = vec2(uv.y, -uv.x) * materialParams.macro.x + 0.37;
             photo = mix(photo, texture(materialParams_baseMap, u2).rgb, materialParams.macro.y);
             nra = mix(nra, texture(materialParams_nraMap, u2), materialParams.macro.y);
         }
@@ -38,7 +45,7 @@ fragment {
         material.normal = normalize(n);
         prepareMaterial(material);
         vec3 base = materialParams.color * mix(vec3(1.0), photo * 2.0, materialParams.look.w);
-        vec4 v = getColor(); vec3 light;
+        vec4 v = clamp(getColor(), 0.0, 1.0); vec3 light;
         if (materialParams.bake.w < 0.5) { light = texture(materialParams_lightMap, getUV1()).rgb; light = light * light * 4.0; }
         else { float l = materialParams.bake.w < 1.5 ? v.r : v.g; light = vec3(l * l * 4.0); }
         light *= materialParams.bake.x;

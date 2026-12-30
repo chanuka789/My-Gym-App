@@ -5,6 +5,13 @@ material {
     variantFilter : [ stereo, fog, ssr ]
 }
 fragment {
+    // Phones calculate with 16-bit numbers here. A pixel at the edge of an object can lie a little outside of it, and its values are then far too big.
+    // Every value is limited where it comes in, and "finish" checks the result again. One broken pixel is enough to make the whole picture flash.
+    bool broken(highp vec3 c) { return any(equal(floatBitsToUint(c) & uvec3(0x7F800000u), uvec3(0x7F800000u))); }
+    bool isBroken;
+    // The engine ends every material with: color.rgb = min(color.rgb, MEDIUMP_FLT_MAX);
+    #undef MEDIUMP_FLT_MAX
+    #define MEDIUMP_FLT_MAX (isBroken = broken(color.rgb), vec3(20.0))); color.rgb = isBroken ? material.baseColor.rgb * 0.25 : max(color.rgb, vec3(0.0)
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
         material.baseColor = vec4(materialParams.color.rgb * materialParams.color.a, materialParams.color.a);

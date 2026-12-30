@@ -31,6 +31,7 @@ import com.spotter.coach.data.*
 import com.spotter.coach.notify.Notify
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,7 +52,7 @@ import java.time.LocalDate
             Spacer(Modifier.height(8.dp)); Toggle("Sounds of the animations", "Machines, steps and breathing. You can also use the small speaker on every animation.", p.sounds) { v -> app.sounds.on.value = v; set { it.copy(sounds = v) } }
             if (p.sounds) { var vol by remember { mutableFloatStateOf(p.soundVolume) }; Slider(vol, { vol = it; app.sounds.volume = it }, Modifier.semantics { contentDescription = "Loudness" }, valueRange = .1f..1f, onValueChangeFinished = { app.sounds.play("stack", .6f); set { it.copy(soundVolume = vol) } }, colors = SliderDefaults.colors(thumbColor = Ink, activeTrackColor = Ink, inactiveTrackColor = veil(.18f))) }
             Toggle("Bell at the end of a rest", null, p.restSound) { v -> set { it.copy(restSound = v) } }
-            Spacer(Modifier.height(6.dp)); Txt("3D quality", T.strong); Txt("Auto stays smooth by itself. High is for strong phones. Saver uses less battery.", T.small, Soft); Spacer(Modifier.height(10.dp)); Segments(listOf("Auto", "High", "Saver"), listOf("Auto", "High", "Saver").indexOf(p.quality).coerceAtLeast(0)) { i -> set { it.copy(quality = listOf("Auto", "High", "Saver")[i]) } }
+            Spacer(Modifier.height(6.dp)); Txt("3D quality", T.strong); Txt("Auto stays smooth by itself. High is for strong phones. Saver uses less battery.", T.small, Soft); Spacer(Modifier.height(10.dp)); Segments(listOf("Auto", "High", "Saver"), listOf("Auto", "High", "Saver").indexOf(p.quality).coerceAtLeast(0)) { i -> app.stage.freshQuality(); set { it.copy(quality = listOf("Auto", "High", "Saver")[i]) } }
         } }
         item { SectionTitle("AI coach") }
         item { Card {
@@ -87,7 +88,10 @@ import java.time.LocalDate
             Toggle("Show weights in pounds (lb)", null, p.useLb) { v -> set { it.copy(useLb = v) } }; SoftButton("Start the 8 weeks again") { set { it.copy(planStart = LocalDate.now().toEpochDay()) }; msg = "Week 1 starts today." }
         } }
         item { SectionTitle("3D pictures") }
-        item { Card { Txt("Does the 3D look wrong or stay empty? Switch to the other graphics method of your phone. Spotter closes and opens again. Your data stays.", T.small, Soft); Spacer(Modifier.height(12.dp)); SoftButton("Switch graphics") { app.stage.switchMethod(); restart(ctx) } } }
+        item { Card {
+            Txt("Does the 3D look wrong or stay empty? Switch to the other graphics method of your phone. Spotter closes and opens again. Your data stays.", T.small, Soft); Spacer(Modifier.height(12.dp)); SoftButton("Switch graphics") { app.stage.switchMethod(); restart(ctx) }
+            val now by produceState("") { value = withContext(kotlinx.coroutines.Dispatchers.IO) { app.stage.about() } }; if (now.isNotEmpty()) { Spacer(Modifier.height(12.dp)); Txt("Now: $now", T.tiny, Faint) }
+        } }
         item { SectionTitle("Backup") }
         item { Card { Txt("Save all workouts, weights and settings in one file, for example before you change your phone. Photos and your DeepSeek key are not included.", T.small, Soft); Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { SoftButton("Save backup") { save.launch("spotter-backup-${LocalDate.now()}.json") }; SoftButton("Restore") { load.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } } } }
         item { SectionTitle("About") }
@@ -97,6 +101,6 @@ import java.time.LocalDate
     restore?.let { b -> AlertDialog({ restore = null }, title = { Txt("Restore this backup?", T.h) }, text = { Txt("It has ${b.sessions.size} workouts from ${Fmt.day(b.createdAt)}. It replaces everything that is in the app now.", T.body, Soft) }, confirmButton = { BigButton("Restore") { restore = null; scope.launch { msg = runCatching { Backup.restore(app.dao, app.settings, b); Notify.schedule(app, app.settings.prefs.first()) }.fold({ "Your data is back." }, { "The backup could not be restored. Nothing was changed." }) } } }, dismissButton = { SoftButton("Cancel") { restore = null } }) }
     if (time) { val st = rememberTimePickerState(p.remindHour, p.remindMinute, true); AlertDialog({ time = false }, text = { TimeInput(st) }, confirmButton = { BigButton("Save") { set { it.copy(remindHour = st.hour, remindMinute = st.minute) }; time = false } }, dismissButton = { SoftButton("Cancel") { time = false } }) }
 }
-private fun restart(c: Context) { val i = c.packageManager.getLaunchIntentForPackage(c.packageName)?.component ?: return; c.startActivity(Intent.makeRestartActivityTask(i).setPackage(c.packageName)); Runtime.getRuntime().exit(0) }
+internal fun restart(c: Context) { val i = c.packageManager.getLaunchIntentForPackage(c.packageName)?.component ?: return; c.startActivity(Intent.makeRestartActivityTask(i).setPackage(c.packageName)); Runtime.getRuntime().exit(0) }
 
 @Composable private fun Num(label: String, v: Int, r: IntRange, modifier: Modifier, on: (Int) -> Unit) { var t by remember(v) { mutableStateOf("$v") }; Column(modifier) { Txt(label, T.small, Soft); Spacer(Modifier.height(6.dp)); Field(t, { s -> t = s.filter(Char::isDigit).take(3); t.toIntOrNull()?.takeIf { it in r }?.let(on) }, label, number = true) } }

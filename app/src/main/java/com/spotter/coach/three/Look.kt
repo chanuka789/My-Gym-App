@@ -29,6 +29,8 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
     private val textures = HashMap<String, Texture>(); private val materials = HashMap<String, Material>(); private val made = HashMap<String, MaterialInstance>()
     private var sun = 0; private var grade: ColorGrading? = null; private var ibl: KTX1Loader.IndirectLightBundle? = null; private var sky: Skybox? = null
     var dark = true; private set
+    /** Simple shadows have sharp edges, so they are drawn lighter. */
+    private var hard = false
 
     init { check(com.spotter.coach.BuildConfig.EMULATOR || Texture.isTextureFormatSupported(engine, Texture.InternalFormat.RGBA_ASTC_6x6)) { "This graphics chip cannot read ASTC pictures" } }
 
@@ -59,7 +61,7 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
             "cloth" -> { val w = d.text("weave"); m.setParameter("weaveMap", texture(w + "_n", false), repeat); m.setParameter("weaveCol", texture(w + "_c", true), repeat); m.v3("sheen", d.nums("sheen")) }
             else -> {
                 val t = d.nums("tile")!!; m.setParameter("tile", t[0] * k, t[1] * k, 0f, 0f); m.v3("glow", d.pick("glow") ?: ZERO)
-                if (kind == "room") { val l = theme(); m.setParameter("lightMap", texture(if (dark) "light_night" else "light_day", false), clamp); val o = d.nums("macro") ?: ZERO; m.setParameter("macro", o[0], o[1], 0f, 0f); m.setParameter("bake", l.num("room", 1f), l.num("shadow", .85f), l.num("contact", .9f), if (points) if (dark) 1f else 2f else 0f) }
+                if (kind == "room") { val l = theme(); m.setParameter("lightMap", texture(if (dark) "light_night" else "light_day", false), clamp); val o = d.nums("macro") ?: ZERO; m.setParameter("macro", o[0], o[1], 0f, 0f); m.setParameter("bake", l.num("room", 1f), l.num("shadow", .85f) * if (hard) .55f else 1f, l.num("contact", .9f), if (points) if (dark) 1f else 2f else 0f) }
             }
         }
     }
@@ -83,7 +85,7 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
     private fun ibl(dark: Boolean) = if (dark) "stage/ibl/night_ibl.ktx" else "stage/ibl/day_ibl.ktx"
 
     /** Night for the dark theme, daylight for the light theme. */
-    fun light(dark: Boolean, quality: Quality) {
+    fun light(dark: Boolean, quality: Quality, step: Int = 0, safe: Boolean = false) {
         this.dark = dark; val l = theme(); val em = EntityManager.get()
         for ((k, m) in made) if (k.startsWith("r_")) spec(k)?.let { fill(m, it.d, it.kind, it.k, it.points) }
         val old = ibl; val b = KTX1Loader.createIndirectLight(engine, bytes(ibl(dark))); ibl = b
@@ -97,19 +99,25 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
         scene.addEntity(sun)
         val tone = when (l.text("tone")) { "ACES" -> ToneMapper.ACES(); "AGX" -> ToneMapper.Agx(); else -> ToneMapper.Filmic() }
         val g = keep(tone) { ColorGrading.Builder().made { quality(ColorGrading.QualityLevel.HIGH).toneMapper(tone).exposure(l.num("exposure", 0f)).contrast(l.num("contrast", 1f)).saturation(l.num("saturation", 1f)).build(engine) } }
-        view.colorGrading = g; grade?.let(engine::destroyColorGrading); grade = g; quality(quality)
+        view.colorGrading = g; grade?.let(engine::destroyColorGrading); grade = g; quality(quality, step, safe)
     }
 
-    /** Phones differ. "Auto" keeps 60 pictures per second by lowering the resolution for a moment when it is needed. */
-    fun quality(q: Quality) {
-        val l = theme(); val saver = q == Quality.Saver || com.spotter.coach.BuildConfig.EMULATOR; val high = q == Quality.High
-        view.setShadowType(if (saver) View.ShadowType.PCF else View.ShadowType.PCSS); view.antiAliasing = View.AntiAliasing.FXAA
-        view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = !saver; sampleCount = 4 }
-        view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = true; radius = .22f; power = 1.1f; intensity = 1f; resolution = if (high) 1f else .5f; quality = if (saver) View.QualityLevel.LOW else View.QualityLevel.MEDIUM; lowPassFilter = View.QualityLevel.MEDIUM; upsampling = View.QualityLevel.HIGH; bilateralThreshold = .04f }
-        view.bloomOptions = View.BloomOptions().apply { enabled = !saver; strength = l.num("bloom", .06f); resolution = 384; levels = 6; threshold = false }
+    /**
+     * What the graphics chip has to do. [step] goes up when the phone is too slow in "Auto": first fewer pixels, at the end simple shadows and edges.
+     * [safe] is for a chip that draws something wrong: then only the most simple functions are used.
+     *
+     * There is no glow effect and no automatic resolution of the engine: the glow spreads one broken pixel over the whole picture, and phone chips
+     * calculate with so few digits that this really happens. The stage chooses the resolution itself.
+     */
+    fun quality(q: Quality, step: Int = 0, safe: Boolean = false) {
+        val saver = q == Quality.Saver || com.spotter.coach.BuildConfig.EMULATOR; val high = q == Quality.High; val smooth = !saver && !safe && (high || step < 3)
+        view.setShadowType(if (!smooth) View.ShadowType.PCF else if (high) View.ShadowType.PCSS else View.ShadowType.DPCF); view.antiAliasing = View.AntiAliasing.FXAA
+        if (hard == smooth) { hard = !smooth; for ((k, m) in made) if (k.startsWith("r_")) spec(k)?.let { fill(m, it.d, it.kind, it.k, it.points) } }
+        view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = smooth; sampleCount = 4 }
+        view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = !safe; radius = .22f; power = 1.1f; intensity = 1f; resolution = if (high) 1f else .5f; quality = if (saver || step > 1) View.QualityLevel.LOW else View.QualityLevel.MEDIUM; lowPassFilter = View.QualityLevel.MEDIUM; upsampling = View.QualityLevel.HIGH; bilateralThreshold = .04f }
+        view.bloomOptions = View.BloomOptions().apply { enabled = false }; view.dynamicResolutionOptions = View.DynamicResolutionOptions().apply { enabled = false }
         view.vignetteOptions = View.VignetteOptions().apply { enabled = true; midPoint = .75f; roundness = .6f; feather = .8f }
-        view.dynamicResolutionOptions = View.DynamicResolutionOptions().apply { enabled = true; homogeneousScaling = true; minScale = if (high) .75f else .55f; maxScale = 1f; quality = View.QualityLevel.MEDIUM; sharpness = .6f }
-        view.renderQuality = View.RenderQuality().apply { hdrColorBuffer = if (high) View.QualityLevel.HIGH else View.QualityLevel.MEDIUM }
+        view.renderQuality = View.RenderQuality().apply { hdrColorBuffer = View.QualityLevel.HIGH }
     }
     private companion object { val ZERO = floatArrayOf(0f, 0f, 0f) }
 }

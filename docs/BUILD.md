@@ -49,6 +49,24 @@ python tools/sound/make.py                     # needs the recordings listed in 
 
 `tools/look/preview` draws pictures on the computer with the same engine, materials and light as the app.
 
+### Check materials for phones
+
+The graphics chip of a phone calculates with 16-bit numbers. A value that is a little too big becomes "infinite", and one such pixel can make the whole picture flash. A computer uses 32 bits and hides this. So test every change in `tools/look/mat` with a driver that calculates like a phone (Mesa llvmpipe, on Linux):
+
+```
+cd tools/look/preview
+node flash.js 1 20 chest_press_wide:chest_press,treadmill_walk:treadmill dark who   # must say "0 broken"
+GPU=phone node shot.js jobs.json out                                                # normal pictures with phone precision
+```
+
+Rules for the materials: limit every value that comes from the corners of a shape (`clamp(getColor(), 0.0, 1.0)`), use `highp` for texture positions, never divide by something that can be nearly zero, and keep the last check at the end of each material.
+
+The app does not use the glow effect of the engine and changes the resolution itself (`three/Stage.kt`). `three/Guard.kt` looks at the real picture on the phone and switches to simple drawing when it is pink or flashes. Settings > 3D pictures shows the graphics method, the chip and the level.
+
+## Page changes
+
+`ui/Pages.kt` moves the pages. The navigation library has its own effect for the back gesture, which is different from the one for the back button, so both are set in `MainActivity.kt`. `FilmTest` records every kind of page change picture by picture in `build/shots/film_*.png`.
+
 ## Virtual phone
 
 A virtual phone cannot read ASTC pictures. `python tools/look/emulator_textures.py app/src/main/assets/stage/tex build/emulator-assets/stage/tex` writes simple copies that are only used with `-Pemulator`. That build also talks to `http://127.0.0.1:8787` instead of DeepSeek, so the coach can be tested with a pretend server (`adb reverse tcp:8787 tcp:8787`).

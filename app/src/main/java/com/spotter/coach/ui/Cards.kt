@@ -149,7 +149,7 @@ private val madeCache = android.util.LruCache<String, Pair<Scene3D, Int>>(12)
         if (x == null) Txt("Reading your watch data…", T.small, Soft, Modifier.shimmer()) else if (x.isEmpty) Txt("No watch data for this day.", T.small, Soft)
         else { Spacer(Modifier.height(10.dp)); Row { Fact(Ic.flame, x.totalKcal?.let { "%,d".format(it) } ?: "–", "kcal", Modifier.weight(1f)); Fact(Ic.shoe, x.steps?.let { "%,d".format(it) } ?: "–", "steps", Modifier.weight(1f)); Fact(Ic.moon, if (x.sleepMin > 0) Fmt.hm(x.sleepMin) else "–", "sleep", Modifier.weight(1f)) }; if (x.beats.size > 3) { Spacer(Modifier.height(6.dp)); HeartLine(x, 110) } } }
 }
-@Composable fun Fact(i: androidx.compose.ui.graphics.vector.ImageVector, v: String, l: String, modifier: Modifier = Modifier) = Column(modifier) { Row(verticalAlignment = Alignment.CenterVertically) { Glyph(i, null, size = 15.dp, tint = Soft); Spacer(Modifier.width(5.dp)); Txt(l, T.micro, Soft, max = 1) }; Txt(v, T.h, max = 1) }
+@Composable fun Fact(i: androidx.compose.ui.graphics.vector.ImageVector, v: String, l: String, modifier: Modifier = Modifier) = Column(modifier) { Glyph(i, null, size = 17.dp, tint = Soft); Spacer(Modifier.height(5.dp)); Txt(v, T.h, max = 1); Txt(l, T.micro, Soft, max = 1) }
 
 // ------------------------------------------------------------------ changes, links, small apps
 @Composable private fun Changed(app: SpotterApp, b: ChangeCard, change: (ChangeCard) -> Unit) { val scope = rememberCoroutineScope(); var gone by remember(b) { mutableStateOf(b.undone) }; var msg by remember { mutableStateOf<String?>(null) }
