@@ -67,7 +67,7 @@ fun sceneOf(e: Exercise, q: Equipment, mode: String): Scene3D { val alone = mode
                 stage.orbit.release()
             }
         }, onRelease = { stage.detach(it) })
-        AnimatedVisibility(failed || !ready, enter = androidx.compose.animation.EnterTransition.None, exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(380))) { Pic(still, null, Modifier.fillMaxSize(), ContentScale.Crop) } // until the first 3D pictures are drawn
+        AnimatedVisibility(failed || !ready, enter = androidx.compose.animation.EnterTransition.None, exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(380))) { if (still.isNotEmpty()) Pic(still, null, Modifier.fillMaxSize(), ContentScale.Crop) else if (!failed) Box(Modifier.fillMaxSize(), Alignment.Center) { Txt("Opening the gym…", T.small, Soft, Modifier.shimmer()) } } // until the first 3D pictures are drawn
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val w = constraints.maxWidth; val h = constraints.maxHeight
             if (ready) spots.forEachIndexed { i, s -> Box(Modifier.offset { tick; val p = stage.orbit.project(s.pos, w.toFloat() / h); if (p == null) IntOffset(-500, 0) else IntOffset((p.first * w).roundToInt() - 15.dp.roundToPx(), (p.second * h).roundToInt() - 15.dp.roundToPx()) }.size(30.dp).clip(CircleShape).background(Color(0xE6000000)).border(2.dp, Color.White, CircleShape), Alignment.Center) { Txt("${i + 1}", T.tiny, Color.White) } }

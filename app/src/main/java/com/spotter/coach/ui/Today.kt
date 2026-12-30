@@ -35,6 +35,7 @@ import com.spotter.coach.notify.Notify
 import com.spotter.coach.tab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -50,7 +51,7 @@ private val DAY = listOf("M", "T", "W", "T", "F", "S", "S")
 }
 
 @Composable fun TodayScreen(app: SpotterApp, p: Prefs, nav: NavHostController) {
-    val scope = rememberCoroutineScope(); val c = app.catalog; val today = LocalDate.now(); val active by app.dao.activeSession().collectAsStateWithLifecycle(null); val finished by app.dao.finishedSessions().collectAsStateWithLifecycle(emptyList()); val health = rememberHealth(app)
+    val scope = rememberCoroutineScope(); val c = app.catalog; val today = LocalDate.now(); val active by remember { app.dao.activeSession() }.collectAsStateWithLifecycle(null); val finished by remember { app.dao.finishedSessions() }.collectAsStateWithLifecycle(emptyList()); val health = rememberHealth(app)
     val days = remember(p) { Plan.days(c, p) }; val next = Plan.next(days, finished.firstOrNull { it.day.isNotEmpty() }?.day); val doneDays = finished.map { Fmt.date(it.startedAt) }; val trainedToday = today in doneDays; val isDay = Plan.isTrainingDay(p, today); val week = Plan.week(p, today)
     val hour = LocalTime.now().hour
     Page(if (hour < 12) "Good morning" else if (hour < 18) "Good afternoon" else "Good evening", action = { RoundGlass(Ic.gear, "Settings") { nav.navigate("settings") } }) {
@@ -80,7 +81,7 @@ private val DAY = listOf("M", "T", "W", "T", "F", "S", "S")
 }
 
 @Composable fun DayScreen(app: SpotterApp, p: Prefs, key: String, nav: NavHostController) {
-    val scope = rememberCoroutineScope(); val d = Plan.days(app.catalog, p).firstOrNull { it.key == key } ?: return; var edit by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope(); val d = Plan.days(app.catalog, p).firstOrNull { it.key == key } ?: return NotFound { nav.popBackStack() }; var edit by remember { mutableStateOf(false) }
     fun save(ids: List<String>?) = scope.launch { app.settings.update { it.copy(customDays = if (ids == null) it.customDays - key else it.customDays + (key to ids)) } }
     Page(d.title, back = { nav.popBackStack() }, bottom = 40, action = { RoundGlass(if (edit) Ic.check else Ic.edit, if (edit) "Finish editing" else "Edit this day") { edit = !edit } }) {
         item { Txt("About ${d.minutes} minutes. Rest between sets is included.", T.body, Soft) }
@@ -93,9 +94,9 @@ private val DAY = listOf("M", "T", "W", "T", "F", "S", "S")
 
 // ------------------------------------------------------------------ running workout
 @Composable fun SessionScreen(app: SpotterApp, p: Prefs, nav: NavHostController) {
-    val scope = rememberCoroutineScope(); val c = app.catalog; val s by app.dao.activeSession().collectAsStateWithLifecycle(null); val sess = s
+    val scope = rememberCoroutineScope(); val c = app.catalog; val running by remember { app.dao.activeSession().map { listOf(it) } }.collectAsStateWithLifecycle(null as List<com.spotter.coach.data.Session?>?); val sess = (running ?: return Box(Modifier.fillMaxSize())).first() // nothing is drawn until the workout is read
     if (sess == null) { Box(Modifier.fillMaxSize(), Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Txt("No workout is running", T.h); Spacer(Modifier.height(14.dp)); BigButton("Go to Today") { nav.tab("today") } } }; return }
-    val sets by app.dao.setsFlow(sess.id).collectAsStateWithLifecycle(emptyList()); var now by remember { mutableLongStateOf(System.currentTimeMillis()) }; LaunchedEffect(Unit) { while (isActive) { now = System.currentTimeMillis(); delay(500) } }
+    val read by remember(sess.id) { app.dao.setsFlow(sess.id) }.collectAsStateWithLifecycle(null as List<SetEntry>?); val sets = read ?: return Box(Modifier.fillMaxSize()); var now by remember { mutableLongStateOf(System.currentTimeMillis()) }; LaunchedEffect(Unit) { while (isActive) { now = System.currentTimeMillis(); delay(500) } }
     val rest by app.rest.state.collectAsStateWithLifecycle(); var ask by remember { mutableStateOf(false) }; var best by remember { mutableStateOf<String?>(null) }; val done = sets.count { it.done }; val haptic = LocalHapticFeedback.current
     LaunchedEffect(rest, now) { rest?.let { if (now >= it.endAt) { app.rest.stop(); if (p.restSound) app.sounds.bell(); haptic.performHapticFeedback(HapticFeedbackType.LongPress) } } }
     val pulse by app.pulse.state.collectAsStateWithLifecycle(); val weight by produceState<Float?>(null) { value = app.dao.bodyWeights().first().lastOrNull()?.kg }; val spent = ((now - sess.startedAt) / 1000).toInt().coerceAtLeast(0)

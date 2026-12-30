@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Spotter"
 include(":app")
+include(":watch")

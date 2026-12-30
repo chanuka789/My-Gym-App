@@ -87,6 +87,12 @@ kn = (np.abs(Vp2[:, 0]) < .012) & (Vp2[:, 2] > ze - .06) & (Vp2[:, 2] < ze - .02
 def samp(I, u, v): h, w = I.shape[:2]; x = np.clip(u * w - .5, 0, w - 1.001); y = np.clip(v * h - .5, 0, h - 1.001); xi, yi = x.astype(int), y.astype(int); fx, fy = (x - xi)[..., None], (y - yi)[..., None]; return (I[yi, xi] * (1 - fx) + I[yi, xi + 1] * fx) * (1 - fy) + (I[yi + 1, xi] * (1 - fx) + I[yi + 1, xi + 1] * fx) * fy
 SKC = np.median(samp(IF, np.array([.36, .64, .5, .38, .62]), np.array([.55, .55, .30, .52, .52])), 0); HAIRC = np.array([.055, .05, .05]); SKT = np.array([.555, .372, .285]); GAIN = SKT / SKC
 def blurp(I, k): return np.stack([gaussian_filter(I[..., c], k) for c in range(3)], -1)
+# the photographed eyes are covered: the lids sample this place, and the real eyes are own 3D balls
+from PIL import ImageDraw as _ID, Image as _IM
+_h, _w = IF.shape[:2]; _m = _IM.new("L", (_w, _h), 0); _d = _ID.Draw(_m)
+for _e in ((33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246), (362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398)):
+    _q = lr[list(_e)][:, :2] * [_w, _h]; _c = _q.mean(0); _q = _c + (_q - _c) * [1.05, 1.32]; _d.polygon([tuple(v) for v in _q], fill=255)
+_a = np.clip(gaussian_filter(np.asarray(_m, np.float32) / 255, _w * .0016), 0, 1)[..., None]; IF = (IF * (1 - _a) + (np.asarray(SKC, np.float32) * np.array([.62, .46, .42], np.float32)) * _a).astype(IF.dtype)
 IFb, ISb = blurp(IF, 34), blurp(IS, 34)
 def albedo(P, Nn, er=0.):
     """Front and side picture together: fine detail switches quickly, the tone changes slowly."""
@@ -109,9 +115,20 @@ for i in np.nonzero(HF)[0]:
     if L_ < .02 or c_[2] > 1.78: continue
     d_ /= L_; h = bvh.ray_cast(V3(c_ + d_ * .4), V3(-d_), .6)[0]
     if h is not None and np.linalg.norm(np.array(h) - c_) > .0035: inner[i] = 2 if (ear[T[i]].max() > .02 or abs(np.arctan2(c_[0], -(c_[1] + .012))) > 1.05) else 1
+inner[V[T].mean(1)[:, 2] > 1.68] = 0  # the crown is never the inside of the mouth
 for k_, (u0, v0) in ((1, (.13, .018)), (2, (.87, .018))): m = inner == k_; q = UT[m]; UT[m] = np.array([u0, v0]) + (q - q.mean((0, 1))) * .02
 print("hidden faces", (inner == 1).sum(), (inner == 2).sum())
 HZ = 2048; HV = HF & (inner == 0); tri = T[HV]; q = UT[HV]; A_ = np.concatenate([Vp2[tri], Np[tri], ear[tri][..., None], lip[tri][..., None], V[tri], scalp[tri][..., None]], 2); wrapd = q[..., 0].max(1) > 1; pix, cov = raster(np.concatenate([q, q[wrapd] - [1, 0]]), np.concatenate([A_, A_[wrapd]]), HZ); c = pix[cov]; al = np.zeros((HZ, HZ, 3), np.float32); al[cov] = albedo(c[:, :3], unit(c[:, 3:6]), np.clip(c[:, 6], 0, 1)); al *= GAIN
+def heal(I, x0, x1, y0, y1, bad=None, k=9.):
+    """Repairs a small place with the colour around it."""
+    from scipy.ndimage import binary_dilation, median_filter
+    q = I[y0:y1, x0:x1]
+    if bad is None: m_ = np.stack([median_filter(q[..., c], 9) for c in range(3)], -1); I[y0:y1, x0:x1] = m_; return
+    m = binary_dilation(bad(q), iterations=3); w = gaussian_filter((~m).astype(np.float32), k) + 1e-5; f = np.stack([gaussian_filter(np.where(m, 0, q[..., c]), k) for c in range(3)], -1) / w[..., None]; a = gaussian_filter(m.astype(np.float32), 1.2)[..., None]; I[y0:y1, x0:x1] = q * (1 - a) + f * a
+_odd = lambda q: (q.max(-1) < .16) | (q.min(-1) > .40) | (np.ptp(q, -1) < .045)
+heal(al, 800, 866, 600, 690, _odd)
+# the photo has a hard shadow on the outer right side of the face: take this part from the other side
+_yy, _xx = np.mgrid[0:HZ, 0:HZ].astype(np.float32); _st = lambda v, a, b: np.clip((v - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((v - a) / (b - a), 0, 1)); _mk = _st(_xx, 1085, 1165) * (1 - _st(_xx, 1330, 1420)) * _st(_yy, 330, 470) * (1 - _st(_yy, 760, 900)); al = al * (1 - _mk[..., None]) + al[:, ::-1] * _mk[..., None]
 sc = np.zeros((HZ, HZ), np.float32); sc[cov] = sm(np.clip(c[:, 11], 0, 1)); al = al * (1 - sc[..., None] * .93) + np.array([.062, .050, .046], np.float32) * sc[..., None] * .93
 P3 = np.zeros((HZ, HZ, 3), np.float32); P3[cov] = c[:, 8:11]; L0 = np.zeros((HZ, HZ), np.float32); L0[cov] = lum(al[cov])
 neck = np.zeros((HZ, HZ), np.float32); neck[cov] = np.clip((1.515 - c[:, 2]) / .03, 0, 1)

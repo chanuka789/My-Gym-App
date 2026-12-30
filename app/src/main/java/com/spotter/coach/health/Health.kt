@@ -2,6 +2,8 @@ package com.spotter.coach.health
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.aggregate.AggregateMetric
+import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.*
 import androidx.health.connect.client.records.metadata.Metadata
@@ -13,6 +15,8 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.time.*
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.reflect.KClass
 
 data class WatchWorkout(val title: String, val start: Instant, val minutes: Int, val avgHr: Int?, val maxHr: Int?, val kcal: Int? = null, val km: Float? = null)
 /** One value of the 24-hour heart line. [minute] counts from midnight. */
@@ -70,7 +74,25 @@ class Health(private val context: Context) {
     private suspend inline fun <reified T : Record> read(from: Instant, to: Instant, limit: Int = 1000, newestFirst: Boolean = false): List<T> =
         runCatching { client.readRecords(ReadRecordsRequest(T::class, TimeRangeFilter.between(from, to), ascendingOrder = !newestFirst, pageSize = limit)).records }.getOrDefault(emptyList())
     /** Every value is asked for on its own, so one missing permission does not hide the others. */
-    private suspend fun <T : Any> one(m: androidx.health.connect.client.aggregate.AggregateMetric<T>, from: Instant, to: Instant): T? = runCatching { client.aggregate(AggregateRequest(setOf(m), TimeRangeFilter.between(from, to)))[m] }.getOrNull()
+    private suspend fun <T : Any> one(m: AggregateMetric<T>, from: Instant, to: Instant): T? = runCatching { client.aggregate(AggregateRequest(setOf(m), TimeRangeFilter.between(from, to)))[m] }.getOrNull()
+
+    /** Several sums with one question. This is faster, and Health Connect limits the number of questions. If it fails, every sum is asked for on its own. */
+    private inner class Sums(private val all: AggregationResult?, private val from: Instant, private val to: Instant) { suspend fun <T : Any> get(m: AggregateMetric<T>): T? = if (all != null) all[m] else one(m, from, to) }
+    private suspend fun sums(have: Set<String>, from: Instant, to: Instant, vararg m: Pair<KClass<out Record>, AggregateMetric<*>>): Sums {
+        val ok = m.filter { HealthPermission.getReadPermission(it.first) in have }.map { it.second }.toSet()
+        return Sums(if (ok.isEmpty()) null else runCatching { client.aggregate(AggregateRequest(ok, TimeRangeFilter.between(from, to))) }.getOrNull(), from, to)
+    }
+    /** Health Connect only counts apps from its own priority list. If it gives nothing, the records are added up here. The app with the most data wins, so nothing counts twice. */
+    private suspend inline fun <reified T : Record> added(from: Instant, to: Instant, crossinline value: (T) -> Pair<Instant, Double>): Map<Instant, Double> = runCatching {
+        val byApp = HashMap<String, HashMap<Instant, Double>>(); var token: String? = null; var pages = 0
+        do { val a = client.readRecords(ReadRecordsRequest(T::class, TimeRangeFilter.between(from, to), pageSize = 1000, pageToken = token)); for (x in a.records) { val (t, v) = value(x); byApp.getOrPut(x.metadata.dataOrigin.packageName) { HashMap() }.merge(t, v) { p, q -> p + q } }; token = a.pageToken } while (token != null && ++pages < 8)
+        byApp.values.maxByOrNull { it.values.sum() } ?: emptyMap()
+    }.getOrDefault(emptyMap())
+    private fun Map<Instant, Double>.total() = if (isEmpty()) null else values.sum()
+    private fun Map<Instant, Double>.byDay(zone: ZoneId) = entries.groupBy { it.key.atZone(zone).toLocalDate() }.mapValues { e -> e.value.sumOf { it.value } }
+
+    /** Earlier days do not change any more, so they are kept for some minutes. Going back and forth is then instant. */
+    private val kept = ConcurrentHashMap<LocalDate, Triple<Long, Int, DayHealth>>()
 
     private fun sleepOf(l: List<SleepSessionRecord>): Sleep? {
         val s = l.maxByOrNull { Duration.between(it.startTime, it.endTime) } ?: return null; var deep = 0L; var light = 0L; var rem = 0L; var awake = 0L; val parts = ArrayList<Sleep.Part>()
@@ -80,18 +102,21 @@ class Health(private val context: Context) {
 
     /** All details of one day, today or any earlier day. */
     suspend fun day(date: LocalDate, zone: ZoneId = ZoneId.systemDefault(), now: Instant = Instant.now()): DayHealth = coroutineScope {
-        if (!connected()) return@coroutineScope DayHealth(date)
+        val have = granted(); if (have.none { it in readPermissions }) return@coroutineScope DayHealth(date)
+        val old = date < now.atZone(zone).toLocalDate().minusDays(1); if (old) kept[date]?.let { (at, rights, d) -> if (rights == have.hashCode() && now.toEpochMilli() - at < 600_000) return@coroutineScope d }
         val from = date.atStartOfDay(zone).toInstant(); val to = minOf(date.plusDays(1).atStartOfDay(zone).toInstant(), now); if (!to.isAfter(from)) return@coroutineScope DayHealth(date)
-        val steps = async { one(StepsRecord.COUNT_TOTAL, from, to) }; val km = async { one(DistanceRecord.DISTANCE_TOTAL, from, to)?.inKilometers?.toFloat() }; val total = async { one(TotalCaloriesBurnedRecord.ENERGY_TOTAL, from, to)?.inKilocalories?.toInt() }; val active = async { one(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, from, to)?.inKilocalories?.toInt() }
-        val floors = async { one(FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL, from, to)?.toInt() }; val sport = async { one(ExerciseSessionRecord.EXERCISE_DURATION_TOTAL, from, to)?.toMinutes()?.toInt() }
+        val sum = async { sums(have, from, to, StepsRecord::class to StepsRecord.COUNT_TOTAL, DistanceRecord::class to DistanceRecord.DISTANCE_TOTAL, TotalCaloriesBurnedRecord::class to TotalCaloriesBurnedRecord.ENERGY_TOTAL, ActiveCaloriesBurnedRecord::class to ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, FloorsClimbedRecord::class to FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL, ExerciseSessionRecord::class to ExerciseSessionRecord.EXERCISE_DURATION_TOTAL, HeartRateRecord::class to HeartRateRecord.BPM_AVG) }
         val beats = async { runCatching { client.aggregateGroupByDuration(AggregateGroupByDurationRequest(setOf(HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_MAX), TimeRangeFilter.between(from, to), Duration.ofMinutes(10))).mapNotNull { g -> g.result[HeartRateRecord.BPM_AVG]?.let { a -> Beat(Duration.between(from, g.startTime).toMinutes().toInt(), (g.result[HeartRateRecord.BPM_MIN] ?: a).toInt(), a.toInt(), (g.result[HeartRateRecord.BPM_MAX] ?: a).toInt()) } } }.getOrDefault(emptyList()) }
-        val avg = async { one(HeartRateRecord.BPM_AVG, from, to)?.toInt() }; val rest = async { read<RestingHeartRateRecord>(from, to).lastOrNull()?.beatsPerMinute?.toInt() }; val hrv = async { read<HeartRateVariabilityRmssdRecord>(from, to).map { it.heartRateVariabilityMillis }.takeIf { it.isNotEmpty() }?.average()?.toInt() }
+        val rest = async { read<RestingHeartRateRecord>(from, to).lastOrNull()?.beatsPerMinute?.toInt() }; val hrv = async { read<HeartRateVariabilityRmssdRecord>(from, to).map { it.heartRateVariabilityMillis }.takeIf { it.isNotEmpty() }?.average()?.toInt() }
         val ox = async { read<OxygenSaturationRecord>(from, to).map { it.percentage.value } }; val breath = async { read<RespiratoryRateRecord>(from, to).map { it.rate }.takeIf { it.isNotEmpty() }?.average()?.toFloat() }; val vo2 = async { read<Vo2MaxRecord>(from.minus(Duration.ofDays(30)), to, 1, true).firstOrNull()?.vo2MillilitersPerMinuteKilogram?.toFloat() }; val kg = async { read<WeightRecord>(from, to, 1, true).firstOrNull()?.weight?.inKilograms?.toFloat() }
         val sleep = async { sleepOf(read<SleepSessionRecord>(from.minus(Duration.ofHours(14)), to).filter { it.endTime.atZone(zone).toLocalDate() == date }) }
         val hours = async { runCatching { val h = IntArray(24); client.aggregateGroupByDuration(AggregateGroupByDurationRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(from, to), Duration.ofHours(1))).forEach { g -> h[g.startTime.atZone(zone).hour] += (g.result[StepsRecord.COUNT_TOTAL] ?: 0L).toInt() }; h.toList() }.getOrDefault(emptyList()) }
         val sports = async { read<ExerciseSessionRecord>(from, to, 20).filter { it.metadata.dataOrigin.packageName != context.packageName }.map { detail(it) } }
-        val b = beats.await(); val o = ox.await(); val t = total.await(); val a = active.await()
-        DayHealth(date, steps.await(), km.await(), a, t, floors.await(), sport.await(), b, b.minOfOrNull { it.low }, avg.await(), b.maxOfOrNull { it.high }, rest.await(), hrv.await(), o.takeIf { it.isNotEmpty() }?.average()?.toInt(), o.minOrNull()?.toInt(), breath.await(), vo2.await(), kg.await(), sleep.await(), hours.await(), sports.await())
+        val s = sum.await(); val b = beats.await(); val o = ox.await(); val active = s.get(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)?.inKilocalories ?: added<ActiveCaloriesBurnedRecord>(from, to) { it.startTime to it.energy.inKilocalories }.total()
+        var perHour = hours.await(); val steps = s.get(StepsRecord.COUNT_TOTAL) ?: added<StepsRecord>(from, to) { it.startTime to it.count.toDouble() }.let { m -> if (m.isNotEmpty()) perHour = IntArray(24).also { h -> m.forEach { (t, v) -> h[t.atZone(zone).hour] += v.toInt() } }.toList(); m.total()?.toLong() }
+        val km = s.get(DistanceRecord.DISTANCE_TOTAL)?.inKilometers ?: added<DistanceRecord>(from, to) { it.startTime to it.distance.inKilometers }.total(); val floors = s.get(FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL) ?: added<FloorsClimbedRecord>(from, to) { it.startTime to it.floors }.total()
+        DayHealth(date, steps, km?.toFloat(), active?.toInt(), s.get(TotalCaloriesBurnedRecord.ENERGY_TOTAL)?.inKilocalories?.toInt(), floors?.toInt(), s.get(ExerciseSessionRecord.EXERCISE_DURATION_TOTAL)?.toMinutes()?.toInt(), b, b.minOfOrNull { it.low }, s.get(HeartRateRecord.BPM_AVG)?.toInt(), b.maxOfOrNull { it.high }, rest.await(), hrv.await(), o.takeIf { it.isNotEmpty() }?.average()?.toInt(), o.minOrNull()?.toInt(), breath.await(), vo2.await(), kg.await(), sleep.await(), perHour, sports.await())
+            .also { if (old) kept[date] = Triple(now.toEpochMilli(), have.hashCode(), it) }
     }
 
     private suspend fun detail(w: ExerciseSessionRecord): WatchWorkout = WatchWorkout(w.title?.takeIf { it.isNotBlank() } ?: exerciseName(w.exerciseType), w.startTime, Duration.between(w.startTime, w.endTime).toMinutes().toInt(), one(HeartRateRecord.BPM_AVG, w.startTime, w.endTime)?.toInt(), one(HeartRateRecord.BPM_MAX, w.startTime, w.endTime)?.toInt(),
@@ -99,19 +124,24 @@ class Health(private val context: Context) {
 
     /** One line per day, oldest first. */
     suspend fun days(last: LocalDate, n: Int, zone: ZoneId = ZoneId.systemDefault()): List<DayPoint> = coroutineScope {
-        val first = last.minusDays(n - 1L); if (!connected()) return@coroutineScope emptyList(); val r = TimeRangeFilter.between(first.atStartOfDay(), last.plusDays(1).atStartOfDay())
-        suspend fun <T : Any> per(m: androidx.health.connect.client.aggregate.AggregateMetric<T>): Map<LocalDate, T> = runCatching { client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(m), r, Period.ofDays(1))).mapNotNull { g -> g.result[m]?.let { g.startTime.toLocalDate() to it } }.toMap() }.getOrDefault(emptyMap())
-        val steps = async { per(StepsRecord.COUNT_TOTAL) }; val total = async { per(TotalCaloriesBurnedRecord.ENERGY_TOTAL) }; val active = async { per(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL) }; val km = async { per(DistanceRecord.DISTANCE_TOTAL) }
-        val from = first.atStartOfDay(zone).toInstant(); val to = last.plusDays(1).atStartOfDay(zone).toInstant(); val rest = async { read<RestingHeartRateRecord>(from, to).associate { it.time.atZone(zone).toLocalDate() to it.beatsPerMinute.toInt() } }; val sleep = async { read<SleepSessionRecord>(from.minus(Duration.ofHours(14)), to).groupBy { it.endTime.atZone(zone).toLocalDate() } }
-        (0 until n).map { first.plusDays(it.toLong()) }.map { d -> DayPoint(d, steps.await()[d] ?: 0, rest.await()[d], sleep.await()[d]?.let { sleepOf(it)?.asleepMin } ?: 0, total.await()[d]?.inKilocalories?.toInt() ?: 0, active.await()[d]?.inKilocalories?.toInt() ?: 0, km.await()[d]?.inKilometers?.toFloat() ?: 0f) }
+        val have = granted(); val first = last.minusDays(n - 1L); if (have.none { it in readPermissions }) return@coroutineScope emptyList(); val r = TimeRangeFilter.between(first.atStartOfDay(), last.plusDays(1).atStartOfDay())
+        val from = first.atStartOfDay(zone).toInstant(); val to = last.plusDays(1).atStartOfDay(zone).toInstant()
+        val all = listOf(StepsRecord::class to StepsRecord.COUNT_TOTAL, TotalCaloriesBurnedRecord::class to TotalCaloriesBurnedRecord.ENERGY_TOTAL, ActiveCaloriesBurnedRecord::class to ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, DistanceRecord::class to DistanceRecord.DISTANCE_TOTAL).filter { HealthPermission.getReadPermission(it.first) in have }.map { it.second }.toSet()
+        suspend fun ask(m: Set<AggregateMetric<*>>) = if (m.isEmpty()) emptyList() else runCatching { client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(m, r, Period.ofDays(1))) }.getOrNull()
+        val sums = async { ask(all) }; val rest = async { read<RestingHeartRateRecord>(from, to).associate { it.time.atZone(zone).toLocalDate() to it.beatsPerMinute.toInt() } }; val sleep = async { read<SleepSessionRecord>(from.minus(Duration.ofHours(14)), to).groupBy { it.endTime.atZone(zone).toLocalDate() } }
+        suspend fun <T : Any> per(m: AggregateMetric<T>, number: (T) -> Double): Map<LocalDate, Double> = (sums.await() ?: ask(setOf(m)).orEmpty()).mapNotNull { g -> g.result[m]?.let { g.startTime.toLocalDate() to number(it) } }.toMap()
+        val steps = per(StepsRecord.COUNT_TOTAL) { it.toDouble() }.ifEmpty { added<StepsRecord>(from, to) { it.startTime to it.count.toDouble() }.byDay(zone) }; val km = per(DistanceRecord.DISTANCE_TOTAL) { it.inKilometers }.ifEmpty { added<DistanceRecord>(from, to) { it.startTime to it.distance.inKilometers }.byDay(zone) }
+        val active = per(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL) { it.inKilocalories }.ifEmpty { added<ActiveCaloriesBurnedRecord>(from, to) { it.startTime to it.energy.inKilocalories }.byDay(zone) }; val total = per(TotalCaloriesBurnedRecord.ENERGY_TOTAL) { it.inKilocalories }; val beat = rest.await(); val nights = sleep.await()
+        (0 until n).map { first.plusDays(it.toLong()) }.map { d -> DayPoint(d, steps[d]?.toLong() ?: 0, beat[d], nights[d]?.let { sleepOf(it)?.asleepMin } ?: 0, total[d]?.toInt() ?: 0, active[d]?.toInt() ?: 0, km[d]?.toFloat() ?: 0f) }
     }
 
     suspend fun today(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): HealthDay = coroutineScope {
-        if (!connected()) return@coroutineScope HealthDay(); val date = now.atZone(zone).toLocalDate(); val month = now.minus(Duration.ofDays(30)); val d = async { day(date, zone, now) }; val week = async { days(date, 7, zone) }
+        if (!connected()) return@coroutineScope HealthDay(); val date = now.atZone(zone).toLocalDate(); val d = async { day(date, zone, now) }; val week = async { days(date, 7, zone) }
         val hr = async { read<HeartRateRecord>(now.minus(Duration.ofHours(24)), now, 50, true).flatMap { it.samples }.maxByOrNull { it.time } }; val sports = async { read<ExerciseSessionRecord>(now.minus(Duration.ofDays(14)), now, 20, true).filter { it.metadata.dataOrigin.packageName != context.packageName }.take(8).map { detail(it) } }
-        val rest = async { read<RestingHeartRateRecord>(now.minus(Duration.ofDays(8)), now).lastOrNull()?.beatsPerMinute?.toInt() }; val hrv = async { read<HeartRateVariabilityRmssdRecord>(now.minus(Duration.ofDays(3)), now, 1, true).firstOrNull()?.heartRateVariabilityMillis?.toInt() }; val ox = async { read<OxygenSaturationRecord>(now.minus(Duration.ofDays(3)), now, 1, true).firstOrNull()?.percentage?.value?.toInt() }; val br = async { read<RespiratoryRateRecord>(now.minus(Duration.ofDays(3)), now, 1, true).firstOrNull()?.rate?.toFloat() }
-        val vo2 = async { read<Vo2MaxRecord>(month, now, 1, true).firstOrNull()?.vo2MillilitersPerMinuteKilogram?.toFloat() }; val kg = async { read<WeightRecord>(now.minus(Duration.ofDays(365)), now, 1, true).firstOrNull()?.weight?.inKilograms?.toFloat() }; val cm = async { read<HeightRecord>(now.minus(Duration.ofDays(3650)), now, 1, true).firstOrNull()?.height?.inMeters?.let { (it * 100).toInt() } }
-        val x = d.await(); HealthDay(x.steps ?: 0, x.distanceKm ?: 0f, x.totalKcal ?: 0, x.activeKcal ?: 0, x.floors ?: 0, hr.await()?.beatsPerMinute?.toInt(), hr.await()?.time, rest.await(), hrv.await(), ox.await(), br.await(), vo2.await(), x.sleepMin, kg.await(), cm.await(), week.await(), sports.await())
+        val kg = async { read<WeightRecord>(now.minus(Duration.ofDays(365)), now, 1, true).firstOrNull()?.weight?.inKilograms?.toFloat() }; val cm = async { read<HeightRecord>(now.minus(Duration.ofDays(3650)), now, 1, true).firstOrNull()?.height?.inMeters?.let { (it * 100).toInt() } }; val x = d.await(); val few = now.minus(Duration.ofDays(3))
+        // the watch sends some values only at night, so an earlier one is used when today has none
+        val rest = x.restingHr ?: read<RestingHeartRateRecord>(now.minus(Duration.ofDays(8)), now).lastOrNull()?.beatsPerMinute?.toInt(); val hrv = x.hrvMs ?: read<HeartRateVariabilityRmssdRecord>(few, now, 1, true).firstOrNull()?.heartRateVariabilityMillis?.toInt(); val ox = x.spo2 ?: read<OxygenSaturationRecord>(few, now, 1, true).firstOrNull()?.percentage?.value?.toInt(); val breath = x.breathing ?: read<RespiratoryRateRecord>(few, now, 1, true).firstOrNull()?.rate?.toFloat()
+        HealthDay(x.steps ?: 0, x.distanceKm ?: 0f, x.totalKcal ?: 0, x.activeKcal ?: 0, x.floors ?: 0, hr.await()?.beatsPerMinute?.toInt(), hr.await()?.time, rest, hrv, ox, breath, x.vo2max, x.sleepMin, kg.await(), cm.await(), week.await(), sports.await())
     }
 
     /** Heart rate during one gym session, if the watch recorded it. */

@@ -32,7 +32,7 @@ def _(m):
 @ex("reverse_fly_machine", "rear_delt", "Reverse fly", ["rear_delts"], ["Hold the handles with almost straight arms.", "Breathe out and open your arms out to the sides.", "Stop when your hands are in line with your shoulders.", "Breathe in and return slowly."],
     ["Shrugging the shoulders.", "Bending the elbows to turn it into a row.", "Lifting the chest off the pad."], second=["mid_back", "traps"], bad="shrug", reps="12-15", view=150)
 def _(p):
-    a = np.radians(4 + 80 * p); P = sit(feet=(.17, 0, .28), neck=-2, pitch=2, protract=.4 - p); u = A(np.sin(a), 0, np.cos(a)); s0 = A(.205, LS, .025); P.arms(Arm(at=s0 + u * .60, thumb=(0, 1, 0), pole=(np.cos(a) * 1., -.5, -np.sin(a)))); r = np.degrees(a); return P, {"arm_l": (None, ry(r)), "arm_r": (None, ry(-r)), **stk("rear_delt", .20 * p)}
+    a = np.radians(4 + 80 * p); P = sit(feet=(.17, 0, .28), neck=-2, pitch=2, protract=-.1 - .6 * p); u = A(np.sin(a), 0, np.cos(a)); s0 = A(.205, LS, .025); P.arms(Arm(at=s0 + u * (REACH - .004), thumb=(0, 1, 0), pole=(np.cos(a) * 1., -.5, -np.sin(a)))); r = np.degrees(a); return P, {"arm_l": (None, ry(r)), "arm_r": (None, ry(-r)), **stk("rear_delt", .20 * p)}
 
 PS = (.42, 1.10, -.80)
 @equip("plate_shoulder_press", "Plate-loaded shoulder press", "Shoulders", "The same movement as the shoulder press machine, but with weight plates and a separate arm for each side.",

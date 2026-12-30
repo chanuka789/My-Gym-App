@@ -25,15 +25,15 @@ def _(p): return _fly(p, p)
 def _(p): return _fly(p, 0)
 
 # ------------------------------------------------------------------ selectorised chest press
-CP = (0, 1.74, -.10)
+CP = (0, 1.74, .30)
 @equip("chest_press", "Seated chest press", "Chest", "Push the handles forward while sitting. It trains the same muscles as a push-up, with a weight you can choose exactly.",
     ["Choose a light weight with the pin.", "Set the seat so the handles are level with the middle or lower half of your chest.", "Sit back so your head, upper back and hips touch the pad.", "Feet flat on the floor. Start with the handles just in front of your chest, not behind it."], "vertical press machine")
 def _(m):
-    built(m); seat(m); back(m); base(m, [((0, -.42), (0, .30)), ((-.80, -.42), (.40, -.42)), ((-.36, .30), (.36, .30))]); m.beam((0, .05, -.30), (0, 1.74, -.30), .085); m.beam((0, 1.74, -.30), (0, 1.74, -.08), .085); m.stack(-.80, -.42, 1.62)
+    built(m); seat(m); back(m); base(m, [((0, -.42), (0, .30)), ((-.80, -.42), (.40, -.42)), ((-.36, .30), (.36, .30))]); m.beam((0, .05, -.30), (0, 1.74, -.30), .085); m.beam((0, 1.74, -.34), (0, 1.74, .33), .085); m.beam((0, 1.44, -.30), (0, 1.72, -.02), .06); m.stack(-.80, -.42, 1.62)
     m.node("press", CP); m.cyl((0, 0, 0), (1, 0, 0), .045, .20, "steel", "press")
     for s in (1, -1):
-        g = lambda x, y, z: A(x, y, z) - A(*CP); m.tube([(s * .06, 0, 0), g(s * .30, 1.62, .02), g(s * .43, 1.35, .10), g(s * .43, .93, .165)], .026, "frame", "press", bend=.12); m.tube([g(s * .43, .99, .155), g(s * .43, .885, .21), g(s * .36, .885, .21)], .017, "frame", "press", bend=.03); m.grip(g(s * .37, .885, .21), g(s * .235, .885, .21), to="press"); m.tube([g(s * .245, .885, .21), g(s * .215, .885, .22), g(s * .215, .885, .275), g(s * .215, .93, .275)], .015, "frame", "press", bend=.02); m.grip(g(s * .215, .90, .275), g(s * .215, 1.02, .275), to="press")
-    m.adjust("Start position", (.10, 1.74, .02), "note")
+        g = lambda x, y, z: A(x, y, z) - A(*CP); m.tube([(s * .06, 0, 0), g(s * .33, 1.70, .29), g(s * .45, 1.42, .245), g(s * .43, .93, .165)], .026, "frame", "press", bend=.12); m.tube([g(s * .43, .99, .155), g(s * .43, .885, .21), g(s * .36, .885, .21)], .017, "frame", "press", bend=.03); m.grip(g(s * .37, .885, .21), g(s * .235, .885, .21), to="press"); m.tube([g(s * .245, .885, .21), g(s * .215, .885, .22), g(s * .215, .885, .275), g(s * .215, .93, .275)], .015, "frame", "press", bend=.02); m.grip(g(s * .215, .90, .275), g(s * .215, 1.02, .275), to="press")
+    m.adjust("Start position", (.10, 1.74, .30), "note")
 def _cpress(q, at0, thumb, pole, one=False):
     R = rx(-22 * q); a = rot_about(CP, R, at0); P = sit(neck=1, protract=.35 * q); P.arms(Arm(at=a, thumb=R @ A(*thumb), pole=pole)); return P, {"press": (None, R), **stk("chest_press", .20 * q)}
 @ex("chest_press_wide", "chest_press", "Wide-grip press", ["chest"], ["Hold the horizontal handles with your wrists straight.", "Breathe out and push until your arms are almost straight.", "Pause, but don’t lock the elbows.", "Breathe in and return slowly until you feel a light stretch."],
@@ -44,14 +44,14 @@ def _(p): return _cpress(p, (.30, .885, .21), (-1, 0, 0), (1, -.55, -.35))
 def _(p): return _cpress(p, (.215, .962, .275), (0, 1, 0), (.35, -1, -.2))
 
 # ------------------------------------------------------------------ incline machine
-IP = (0, .42, -.62)
+IP = (0, 1.80, -.26)
 @equip("incline_press", "Incline chest press machine", "Chest", "Pushes up and forward at an angle. It trains the upper part of the chest and the front of the shoulders.",
     ["Choose a light weight with the pin.", "Set the seat so the handles start level with the top of your chest, just below the collarbones.", "Keep your head and back on the angled pad.", "Feet flat on the floor, wrists straight."], "upper chest press")
 def _(m):
-    built(m); h = (0, .50, 0); seat(m, h, fwd=.08); back(m, h, -28, .74); base(m, [((0, -.72), (0, .34)), ((-.82, -.60), (.42, -.60)), ((-.34, .34), (.34, .34))]); m.beam((0, .05, -.50), (0, .95, -.50), .08); m.beam((0, .62, -.50), (0, .70, -.27), .06); m.stack(-.82, -.60)
-    m.node("press", IP); m.cyl((0, 0, 0), (1, 0, 0), .045, .62, "steel", "press"); m.beam((-.33, .42, -.62), (.33, .42, -.62), .06)
+    built(m); h = (0, .50, 0); seat(m, h, fwd=.08); back(m, h, -28, .74); base(m, [((0, -.72), (0, .34)), ((-.82, -.60), (.42, -.60)), ((-.34, .34), (.34, .34))]); m.beam((0, .05, -.50), (0, 1.84, -.50), .08); m.beam((0, 1.80, -.50), (0, 1.80, -.23), .08); m.beam((0, .62, -.50), (0, .70, -.27), .06); m.stack(-.82, -.60)
+    m.node("press", IP); m.cyl((0, 0, 0), (1, 0, 0), .045, .20, "steel", "press")
     for s in (1, -1):
-        g = lambda x, y, z: A(x, y, z) - A(*IP); m.tube([g(s * .33, .42, -.62), g(s * .47, .80, -.50), g(s * .47, 1.05, -.20), g(s * .47, 1.10, .02), g(s * .40, 1.10, .04)], .024, "frame", "press", bend=.10); m.grip(g(s * .43, 1.10, .04), g(s * .24, 1.10, .04), to="press")
+        g = lambda x, y, z: A(x, y, z) - A(*IP); m.tube([(s * .06, 0, 0), g(s * .36, 1.77, -.24), g(s * .49, 1.50, -.12), g(s * .47, 1.10, .035), g(s * .40, 1.10, .04)], .025, "frame", "press", bend=.09); m.grip(g(s * .43, 1.10, .04), g(s * .24, 1.10, .04), to="press")
 @ex("incline_press_machine", "incline_press", "Incline press", ["chest", "front_delts"], ["Hold the handles a little wider than your shoulders.", "Breathe out and push up along the angle of the machine.", "Stop just before your elbows lock.", "Breathe in and lower slowly to the top of your chest."],
     ["Arching the lower back off the pad.", "Setting the seat too low, so the handles start at your neck.", "Dropping the weight fast."], second=["triceps"], bad="arch")
 def _(p):
@@ -63,20 +63,20 @@ def _(p):
 def _(m):
     built(m); seat(m); back(m); base(m, [((0, -.55), (0, .30)), ((-.55, -.55), (.55, -.55)), ((-.36, .30), (.36, .30))]); m.beam((0, .05, -.45), (0, 1.78, -.45), .085); m.beam((-.34, 1.76, -.40), (.34, 1.76, -.40), .075)
     for s, n in ((1, "arm_l"), (-1, "arm_r")):
-        c = (s * .30, 1.76, -.30); m.node(n, c); g = lambda x, y, z: A(s * x, y, z) - A(*c); m.beam((s * .30, 1.76, -.42), c, .06); m.cyl((0, 0, 0), (1, 0, 0), .045, .11, "steel", n)
-        m.tube([(0, 0, 0), g(.46, 1.50, -.02), g(.46, 1.05, .15), g(.46, .90, .20), g(.40, .90, .21)], .027, "frame", n, bend=.12); m.grip(g(.43, .90, .21), g(.235, .90, .21), to=n); m.cyl(g(.60, 1.32, .02), (1, 0, 0), .024, .24, "steel", n); m.plate(g(.555, 1.32, .02), (s, 0, 0), .16, .04, n)
-    m.adjust("Weight plates", (.60, 1.32, .12), "note")
+        c = (s * .30, 1.76, .26); m.node(n, c); g = lambda x, y, z: A(s * x, y, z) - A(*c); m.beam((s * .30, 1.76, -.42), c, .06); m.cyl((0, 0, 0), (1, 0, 0), .045, .11, "steel", n)
+        m.tube([(0, 0, 0), g(.40, 1.70, .26), g(.47, 1.46, .245), g(.46, .90, .20), g(.40, .90, .21)], .027, "frame", n, bend=.12); m.grip(g(.43, .90, .21), g(.235, .90, .21), to=n); m.beam(g(.47, 1.44, .245), g(.47, 1.40, .37), .045, to=n); m.cyl(g(.60, 1.40, .37), (1, 0, 0), .024, .24, "steel", n); m.plate(g(.555, 1.40, .37), (s, 0, 0), .16, .04, n)
+    m.adjust("Weight plates", (.60, 1.40, .40), "note")
 def _pp(l, r):
     P = sit(neck=1, protract=.3 * max(l, r)); parts = {}
     for q, sg, n in ((l, 1, "arm_l"), (r, -1, "arm_r")):
-        c = (sg * .30, 1.76, -.30); R = ry(-sg * 7 * q) @ rx(-21 * q); arm = Arm(at=rot_about(c, R, (sg * .305, .90, .21)), thumb=R @ A(-sg, 0, 0), pole=(sg, -.55, -.35)); setattr(P, "L" if sg > 0 else "R", arm); parts[n] = (None, R)
+        c = (sg * .30, 1.76, .26); R = ry(-sg * 7 * q) @ rx(-21 * q); arm = Arm(at=rot_about(c, R, (sg * .305, .90, .21)), thumb=R @ A(-sg, 0, 0), pole=(sg, -.55, -.35)); setattr(P, "L" if sg > 0 else "R", arm); parts[n] = (None, R)
     return P, parts
 @ex("plate_press_two", "plate_press", "Two-arm press", ["chest"], ["Hold both handles and press your upper back into the pad.", "Breathe out and push both arms forward together.", "Stop just before the elbows lock.", "Breathe in and return slowly."],
     ["Loading different weights on each side.", "Bouncing the weight at the bottom.", "Lifting the shoulders."], second=["front_delts", "triceps"], bad="shrug")
 def _(p): return _pp(p, p)
 @ex("plate_press_one", "plate_press", "One-arm press", ["chest"], ["Hold the other handle and keep it still.", "Brace your stomach so your body doesn’t turn.", "Breathe out and push with one arm.", "Finish the set, then change arms."],
     ["Turning the body away from the pad.", "Using momentum to start.", "Forgetting to train both sides equally."], second=["front_delts", "triceps", "obliques"], bad="twist", reps="10 each arm", level=2)
-def _(p): return _pp(p, 0)
+def _(p): return _pp(p, .52)   # the other arm rests at the start position
 
 # ------------------------------------------------------------------ flat bench with bar
 BH = (0, .535, 0); BS = -.461  # hips on the bench; shoulders are 46 cm toward the head
@@ -88,7 +88,7 @@ def _uprights(m, z, h, w=.55, depth=.45):
 def _(m):
     built(m); bench(m, BH, L=1.25, up=.21); m.beam((0, .05, .30), (0, .36, .30), .07); m.beam((0, .05, -.60), (0, .36, -.60), .07); base(m, [((0, -.95), (0, .30)), ((-.15, .28), (.15, .28))]); _uprights(m, -.80, 1.02); barbell(m, pos=(0, 1.015, -.725))
 def _bp(q, x, touch, pole, z1=-.50):
-    a = lerp((x, .765, touch), (x, .985 + .036, z1), q); P = lie(BH, protract=.15 * q); P.arms(Arm(at=a, thumb=(-1, 0, 0), pole=pole)); return P, {"bar": ((0, a[1], a[2]), None)}
+    P = lie(BH, protract=.15 * q); a = lerp((x, .765, touch), over(P, x), q); P.arms(Arm(at=a, thumb=(-1, 0, 0), pole=pole)); return P, {"bar": ((0, a[1], a[2]), None)}
 _bpmove = ["Lift the bar out and hold it above your shoulders.", "Breathe in and lower it slowly to the middle of your chest.", "Touch the chest lightly. Don’t bounce.", "Breathe out and push the bar back up."]
 @ex("bench_press", "flat_bench", "Bench press", ["chest"], _bpmove, ["Bouncing the bar on the chest.", "Lifting the hips off the bench.", "Holding the bar without wrapping the thumbs around it."], second=["front_delts", "triceps"], bad="hips", level=2, reps="8-10", rest=120, tempo=(1.3, .4, 1.9, .4))
 def _(p): return _bp(p, .375, -.36, (1, -.7, .25))
@@ -104,7 +104,7 @@ def _(m):
     built(m); seat(m, IH, w=.30, d=.34, post=False, adj=False, node="base", fwd=.10); back(m, IH, -55, .86, .28, .45); m.beam((0, .05, .10), (0, .33, .10), .07); m.beam((0, .05, -.52), (0, .60, -.52), .07); base(m, [((0, -.95), (0, .32)), ((-.25, .32), (.25, .32))]); _uprights(m, -.72, 1.20); barbell(m, pos=(0, 1.195, -.645))
 @ex("incline_bench_press", "incline_bench", "Incline bench press", ["chest", "front_delts"], ["Lift the bar out and hold it above your upper chest.", "Breathe in and lower it slowly to just below your collarbones.", "Breathe out and push it straight up.", "Keep your back and hips on the bench."],
     ["Pushing the bar forward instead of up.", "Lifting the hips.", "Lowering only halfway."], second=["triceps"], bad="hips", level=2, reps="8-10", rest=120)
-def _(p): P = sit(IH, -55, (.20, 0, .45), neck=10, protract=.15 * p); a = lerp((.375, .965, -.20), (.375, 1.245, -.36), p); P.arms(Arm(at=a, thumb=(-1, 0, 0), pole=(1, -.9, .1))); return P, {"bar": ((0, a[1], a[2]), None)}
+def _(p): P = sit(IH, -55, (.20, 0, .45), neck=10, protract=.15 * p); a = lerp((.375, .965, -.20), over(P, .375), p); P.arms(Arm(at=a, thumb=(-1, 0, 0), pole=(1, -.9, .1))); return P, {"bar": ((0, a[1], a[2]), None)}
 
 # ------------------------------------------------------------------ decline bench (dumbbells)
 DH = (0, .60, .10)
@@ -116,7 +116,7 @@ def _(m):
 @ex("decline_press", "decline_bench", "Decline dumbbell press", ["chest"], ["Hold the dumbbells above your lower chest with straight arms.", "Breathe in and lower them slowly to the sides of your chest.", "Breathe out and push up until the arms are almost straight."],
     ["Letting the elbows drop too far below the bench.", "Knocking the dumbbells together.", "Standing up quickly after the set. Sit up slowly first."], second=["triceps", "front_delts"], bad="over", level=2)
 def _(p):
-    P = Pose(hip=DH, pitch=-106, neck=10); P.legs(Leg(ankle=(.13, .335, .575), toe=(.1, .25, 1), up=(0, 1, -.25), pole=(.05, 1, .5))); a = lerp((.375, .60, -.315), (.215, .93, -.275), p); P.arms(Arm(at=a, thumb=(-1, 0, .15), pole=(1, -.8, .35))); return P, {"db_l": "l", "db_r": "r"}
+    P = Pose(hip=DH, pitch=-106, neck=10); P.legs(Leg(ankle=(.13, .335, .575), toe=(.1, .25, 1), up=(0, 1, -.25), pole=(.05, 1, .5))); a = lerp((.375, .60, -.315), over(P, .215, 163), p); P.arms(Arm(at=a, thumb=(-1, 0, .15), pole=(1, -.8, .35))); return P, {"db_l": "l", "db_r": "r"}
 
 # ------------------------------------------------------------------ cable crossover
 @equip("crossover", "Cable crossover", "Chest", "Two cable towers. The cables pull all the time, so your chest works during the whole movement.",
@@ -131,7 +131,7 @@ def _(m):
 def _cross(q, y0, a0, a1, lean=10):
     P = stand((0, .905, .32), .10, .38, pitch=lean, neck=-4); P.FL = Leg(at=(.09, 0, .56), toe=(.05, 0, 1)); P.FR = Leg(at=(-.10, 0, .12), toe=(-.15, 0, 1), heel=14); parts = {}
     for s, n in ((1, "l"), (-1, "r")): parts["car_" + n] = ((s * 1.12, y0, -.10), None)
-    mid = lerp(a0, a1, .5); c = chest_pt(P, .205, -.02, .02); bow = unit(mid - c) * .10 * np.sin(np.pi * q); a = lerp(a0, a1, q) + bow; f = unit(a - c); th = unit(np.cross(f, A(0, 1, 0)) * 0 + A(0, .9, .35)) ; P.arms(Arm(at=a, thumb=th, pole=(.7, -.2, -1)))
+    c = chest_pt(P, .205, -.02, .02); a = reach(P, lerp(unit(A(*a0) - c), unit(A(*a1) - c), q), 150); f = unit(a - c); th = unit(np.cross(f, A(0, 1, 0)) * 0 + A(0, .9, .35)) ; P.arms(Arm(at=a, thumb=th, pole=(.7, -.2, -1)))
     for s, n in ((1, "l"), (-1, "r")): at = a if s > 0 else M(a); parts.update(cable_grip("h_" + n, at, th if s > 0 else M(th), (s * 1.045, y0, -.10)))
     return P, parts
 _cw = ["Bending and straightening the elbows. Keep the same small bend.", "Swinging the body forward.", "Letting the weight pull your arms far behind you."]

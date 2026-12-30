@@ -1,1 +1,4 @@
-<resources><color name="black">#000000</color></resources>
+<resources>
+    <color name="black">#000000</color>
+    <color name="window">#E9E9ED</color>
+</resources>

@@ -114,7 +114,7 @@ class Poser(private val rig: RigFile) {
             val q = Pose(mix(a.lean, b.lean, f), mix(a.side, b.side, f), mix(a.turn, b.turn, f), mix(a.bend, b.bend, f), mix(a.twist, b.twist, f), mix(a.nod, b.nod, f), mix(a.look, b.look, f), mix(a.armL, b.armL, f), mix(a.armR, b.armR, f), mix(a.legL, b.legL, f), mix(a.legR, b.legR, f))
             val s = solve(q, position, held); val dy = v(0.0, ground(s, position, seat), 0.0); val world = arrayOfNulls<M>(nj)
             for (m in rig.order) { val r = s.r[m]!! mm restR[m]; world[m] = r; val pr = rig.parent[m]; val pm = if (pr >= 0) world[pr]!! else baseR; quat(pm.t() mm r).copyInto(joints[m], i * 4); if (rig.names[m] == "pelvis") { val pt = if (pr >= 0) s.t[pr]!! else baseT; val l = pm.t() mv (s.t[m]!! + dy - pt); for (c in 0..2) hip[i * 3 + c] = l[c].toFloat() } }
-            for (m in 0 until nj) { val g = s.t[m]!! + dy; for (c in 0..2) { lo[c] = min(lo[c], g[c].toFloat() - .08f); hi[c] = max(hi[c], g[c].toFloat() + if (c == 1) .16f else .08f) } }
+            for (m in 0 until nj) { if (rig.names[m] == "Root") continue; val g = s.t[m]!! + dy; for (c in 0..2) { lo[c] = min(lo[c], g[c].toFloat() - .08f); hi[c] = max(hi[c], g[c].toFloat() + if (c == 1) .16f else .08f) } }
             val gl = s.grip.getValue("l"); val gr = s.grip.getValue("r"); left.set(i, gl.first + dy, gl.second); right.set(i, gr.first + dy, gr.second)
             val ax = (gl.first - gr.first).unit(); var k = v(gl.second[2] + gr.second[2], gl.second[5] + gr.second[5], gl.second[8] + gr.second[8]); k = (k - ax * (k dot ax)).unit(); both.set(i, (gl.first + gr.first) * .5 + dy, columns(ax, k cross ax, k))
         }

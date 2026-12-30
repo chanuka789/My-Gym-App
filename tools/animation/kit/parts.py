@@ -5,8 +5,9 @@ MACH = {}
 SH, BK = .112, .105          # seat to hip joint, hip joint to backrest surface
 def built(m): MACH[m.id] = m; return m
 def lerp(a, b, t): return np.array(a, float) * (1 - t) + np.array(b, float) * t
+RAW = False   # reach.py makes paths longer and needs the real value, also below zero
 def stk(eq, lift):
-    a, b = MACH[eq].info["stack"]; d = A(0, max(0, lift), 0); return {"lift": d, "pin": d, "stackcable": (a + d, b)}
+    a, b = MACH[eq].info["stack"]; d = A(0, lift if RAW else max(0, lift), 0); return {"lift": d, "pin": d, "stackcable": (a + d, b)}
 def rot_about(piv, R, p): piv = np.array(piv, float); return piv + R @ (np.array(p, float) - piv)
 
 # ---- machine parts
@@ -89,9 +90,30 @@ def foot_at(ankle, toe=(0.1, 0, 1), up=(0, 1, 0), heel=0.):
     return np.array(ankle, float) - up * SOLE - Rf @ b0 + Rh @ b0
 def ankle_of(at, toe, up, heel): return np.array(at, float) * 2 - foot_at(at, toe, up, heel)
 def joint(P, n): return RIG.solve(P)[1][n]
-def hang(P, x, z, slack=.985):
+REACH = (RIG.Lu + RIG.Lf) * .9945 + float(RIG.grip_off("fist", A(0, 0, 1), A(0, 1, 0))[2])   # shoulder to handle with an almost straight arm
+GRIP = float(RIG.grip_off("fist", A(0, 0, 1), A(0, 1, 0))[2])
+def far(elbow): return np.sqrt(RIG.Lu ** 2 + RIG.Lf ** 2 - 2 * RIG.Lu * RIG.Lf * np.cos(np.radians(elbow))) + GRIP   # shoulder to handle for this elbow angle
+def _sh(P, a): Q = replace(P); Q.arms(Arm(at=a, thumb=(-1, 0, 0), pole=(.7, -.5, -1))); return joint(Q, "upperarm_l")
+def reach(P, d, elbow=168):
+    """Handle in the direction d from the left shoulder. The shoulder itself moves a little towards the hand, so this is done in small steps."""
+    d = unit(d); a = joint(P, "upperarm_l") + d * far(elbow)
+    for _ in range(5): a = _sh(P, a) + d * far(elbow)
+    return a
+def hang(P, x, z, elbow=168):
     """Handle position straight below the shoulders with (almost) straight arms."""
-    s = joint(P, "upperarm_l"); L = (RIG.Lu + RIG.Lf + RIG.kd * .92) * slack; return A(x, s[1] - np.sqrt(max(.01, L * L - (x - s[0]) ** 2 - (z - s[2]) ** 2)), z)
+    f = lambda s: A(x, s[1] - np.sqrt(max(.01, far(elbow) ** 2 - (x - s[0]) ** 2 - (z - s[2]) ** 2)), z); a = f(joint(P, "upperarm_l"))
+    for _ in range(5): a = f(_sh(P, a))
+    return a
+def ahead(P, x, y, elbow=168):
+    """The same, but in front of the body at a fixed height."""
+    f = lambda s: A(x, y, s[2] + np.sqrt(max(.01, far(elbow) ** 2 - (x - s[0]) ** 2 - (y - s[1]) ** 2))); a = f(joint(P, "upperarm_l"))
+    for _ in range(5): a = f(_sh(P, a))
+    return a
+def over(P, x, elbow=167, z=None):
+    """Handle position straight above the shoulders with almost straight arms: the end of every free press."""
+    f = lambda s: A(x, s[1] + np.sqrt(max(.01, far(elbow) ** 2 - (x - s[0]) ** 2 - ((s[2] if z is None else z) - s[2]) ** 2)), s[2] if z is None else z); a = f(joint(P, "upperarm_l"))
+    for _ in range(5): a = f(_sh(P, a))
+    return a
 def grips(P): _, pos, _ = RIG.solve(P); return pos["grip_l"], pos["grip_r"]
 def shift(P, d):
     P.hip = tuple(A(*P.hip) + d); return P

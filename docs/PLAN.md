@@ -1,6 +1,6 @@
-# Spotter: build plan
+# Spotter: plan and decisions
 
-Checked on 29 December 2026.
+Version 2, checked on 30 December 2026.
 
 ## Decisions
 
@@ -8,52 +8,40 @@ Checked on 29 December 2026.
 | --- | --- |
 | Platform | Native Android, Kotlin, Jetpack Compose, target API 37 (Android 17). One user, installed by APK. |
 | Storage | Everything on the phone. Room database. No server. |
-| 3D | Filament (through SceneView) playing GLB files bundled in the APK. |
-| Design | Black and white liquid glass, floating bottom bar with Today, Guide, Coach and Progress. The 3D area is light grey, so dark clothes stay visible. |
+| 3D | Filament 1.82, used directly. Own materials (`tools/look/mat`), scanned textures in ASTC, a gym room with light baked in Blender. |
+| Design | Black and white liquid glass, light and dark theme, floating bottom bar with Today, Guide, Coach and Progress. |
 | AI | DeepSeek API, model `deepseek-flash` (text, images, tool calls). The user types the key in Settings. It is stored encrypted on the phone and never in this repository. |
-| Health | Health Connect. Watch, then OHealth, then Health Connect, then Spotter. Read heart rate, sleep, steps, calories and exercise. Write gym sessions back. |
+| Health | Health Connect for all days. Live heart rate by the standard Bluetooth Heart Rate service (chest strap, or a watch that shares it). |
 | Updates | Every APK uses the same signing key and a higher version code, so it installs over the old one and keeps the data. Backup and restore by file. |
 
-## Animation method
+Filament or Bob? [Filament](https://github.com/google/filament) is a renderer that runs on the phone. [Bob](https://github.com/bndrwe/bob) is a tool for modelling on a computer and cannot draw pictures on a phone. So the app uses Filament, and Blender makes the models and the baked light.
 
-1. One rigged character is shared by every exercise. It is built once from private reference images.
-2. Each machine is modelled in code with its real moving parts: arms, cable, weight stack, seat.
-3. Each exercise is a function of movement phase (0 to 1) that poses the character and the machine together.
-4. The result is exported as GLB.
+## 3D pipeline
 
-Each exercise includes: setup, movement loop, breathing and tempo, working muscles, common mistakes, and front, side and angle views.
+1. `tools/animation`: machines and movements as code. `kit/reach.py` corrects every path until elbows and knees open as far as a trainer would ask for.
+2. `tools/person`: the character with skin, hair strands, shirt and shorts. `drape.py` simulates the clothes in about 340 positions and learns a small rule, so the fabric folds correctly while moving.
+3. `tools/look`: scanned materials, gym room, night and day light, desktop preview with the same engine, still pictures (`thumbs.js`), and `assets.py`, which writes everything into the app.
+4. `tools/muscles`: the muscle figure, made from real anatomical data (BodyParts3D).
+5. `tools/sound`: real recordings of machines, steps and breathing. The moment of every sound is calculated from the movement.
 
-Checks before an exercise is accepted: hands on handles, feet on the floor, safe joint range, no body part through the machine, smooth loop, then approval on the phone.
+Checks: hands on handles, feet on the floor, joint angles at the start and the end, no body part through a machine, no jump in speed. They run every time the movements are built.
 
-Measured on the prototype (pec deck): the GLB with character, machine and movement is 2.7 MB. An earlier version of the same movement used 17 KB for the motion alone.
+## Coach
 
-## Photo question flow
+The coach is an agent with about 33 tools (`coach/Tools.kt`). It can show an exercise or a machine in live 3D inside the chat, make its own movement from joint angles (`three/Poser.kt`), draw charts, tables, timers and small working pages, read all app data, and change the plan, workouts and settings. Every change shows an Undo button. Thoughts and steps are shown live.
 
-1. The user sends a photo in the chat.
-2. DeepSeek picks a machine ID from the app's own list. If it is unsure, it returns its three best guesses.
-3. The app opens its own checked guide. The AI does not write the main instructions.
-4. The photo is saved with that machine.
+The photo of a machine goes to DeepSeek together with the list of machine IDs. If it is unsure, it also gives other guesses that the user can tap.
 
-## Build order
+## Not proven
 
-Each step ends with an installable APK.
-
-1. App shell, character, guide, workout record, and five machines: pec deck, lat pulldown, chest press, leg press, treadmill.
-2. All machines and exercises, in groups, matched to photos of the real gym.
-3. DeepSeek coach with photo recognition.
-4. Health Connect, notifications, rest timer, progress charts, weekly report.
-5. Phone testing, backup and restore, final icon, and an update test that proves the data survives.
-
-## Not proven yet
-
-- The Android build itself.
-- Which data types OHealth writes for this watch. Check this on the phone.
-- Live heart rate. Health Connect data is delayed, so live values need a small Wear OS app later.
+- Speed and look on the real phone. The virtual phone draws without a graphics chip.
+- Which data types OHealth writes for this watch.
+- Whether the watch can share live heart rate by itself. If not, the small app in `watch/` does it.
 - From 2027 Google extends developer verification to all apps worldwide. A free limited distribution account covers up to 50 devices.
 
 ## Equipment and exercises
 
-61 machines and tools, 135 exercises. This is the starting list; photos of the real gym decide the final one.
+61 machines and tools, 135 exercises. 
 
 ### Cardio
 

@@ -60,7 +60,7 @@ def _prow(l, r):
 def _(p): return _prow(p, p)
 @ex("plate_row_one", "plate_row", "One-arm row", ["lats", "mid_back"], ["Hold the other handle or the pad to stay steady.", "Breathe out and pull one handle back.", "Keep both shoulders level.", "Finish the set, then change arms."],
     ["Turning the body with the pull.", "Pulling the elbow out to the side.", "Doing fewer reps on one side."], second=["biceps"], bad="twist", reps="10 each arm", level=2, view=-125)
-def _(p): return _prow(p, 0)
+def _(p): return _prow(p, -.30)   # the other arm rests at the start position
 
 # ------------------------------------------------------------------ chest supported T-bar row
 TH, TP = (0, .985, -.12), (0, .34, 1.18)
@@ -99,13 +99,13 @@ def _(m):
 def _hang(y, x, thumb, pole, **k): P = Pose(hip=(0, y, -.02), **k); P.legs(Leg(**HANG)); P.arms(Arm(at=(x, 2.24, 0), thumb=thumb, pole=pole)); return P, {}
 @ex("dead_hang", "pullup_bar", "Dead hang", ["forearms", "lats"], ["Hold the bar at shoulder width.", "Lift your feet and hang with straight arms.", "Pull your shoulders slightly away from your ears.", "Breathe slowly. Step down before your grip fails."],
     ["Holding your breath.", "Swinging your legs.", "Dropping from the bar."], second=["traps"], kind="hold", bad="shrug", sets=3, reps="20-30 s", rest=60, unit_="time")
-def _(p): return _hang(1.175 + .008 * p, .23, (-1, 0, 0), (1, 0, -.4), shrug=.7 - .3 * p)
+def _(p): return _hang(1.056 + .012 * p, .225, (-1, 0, 0), (1, 0, -.4), shrug=.75 - .35 * p)
 @ex("pull_up", "pullup_bar", "Pull-up", ["lats"], ["Hold the bar wider than your shoulders, palms forward.", "Breathe out and pull until your chin is above the bar.", "Lower slowly for 3 seconds."],
     ["Kicking the legs to go up.", "Stopping halfway down.", "Pushing the head forward."], second=["biceps", "mid_back", "abs"], bad="half", level=3, reps="3-8", rest=120, tempo=(1.4, .3, 2.6, .4), unit_="body")
-def _(p): return _hang(1.150 + .42 * p, .38, (-1, 0, 0), (.8, -1, .1), pitch=-7 * p, neck=-10, shrug=.5 * (1 - p))
+def _(p): return _hang(1.098 + .472 * p, .38, (-1, 0, 0), (.8, -1, .1), pitch=-7 * p, neck=-10, shrug=.5 * (1 - p))
 @ex("chin_up", "pullup_bar", "Chin-up", ["lats", "biceps"], ["Hold the bar at shoulder width, palms facing you.", "Breathe out and pull your chest to the bar.", "Keep your elbows close.", "Lower slowly until your arms are straight."],
     ["Half reps.", "Swinging the body.", "Shrugging at the top."], second=["mid_back"], bad="swing", level=3, reps="3-8", rest=120, tempo=(1.4, .3, 2.6, .4), unit_="body")
-def _(p): return _hang(1.175 + .42 * p, .20, (1, 0, 0), (.25, -1, .35), pitch=-9 * p, neck=-10, shrug=.5 * (1 - p))
+def _(p): return _hang(1.066 + .529 * p, .20, (1, 0, 0), (.25, -1, .35), pitch=-9 * p, neck=-10, shrug=.5 * (1 - p))
 
 # ------------------------------------------------------------------ pullover machine
 OH = (0, .56, 0); OS = (0, .56 + .461, .025)

@@ -147,9 +147,11 @@ object Ic {
 
 /** Bitmap from app assets or from a file, loaded off the main thread. */
 @Composable fun Pic(path: String, label: String?, modifier: Modifier = Modifier, scale: androidx.compose.ui.layout.ContentScale = androidx.compose.ui.layout.ContentScale.Crop, tint: Color? = null, alpha: Float = 1f) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val img by produceState<ImageBitmap?>(PicCache[path], path) { if (value == null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PicCache.load(ctx, path) } }
-    val b = img; if (b != null) Image(b, label, modifier, contentScale = scale, alpha = alpha, colorFilter = tint?.let { ColorFilter.tint(it) }) else Box(modifier)
+    val b = picture(path); if (b != null) Image(b, label, modifier, contentScale = scale, alpha = alpha, colorFilter = tint?.let { ColorFilter.tint(it) }) else Box(modifier)
+}
+/** A picture from the app or from a file. It is null for a moment while it is read. */
+@Composable fun picture(path: String): ImageBitmap? {
+    val ctx = androidx.compose.ui.platform.LocalContext.current; val img by produceState<ImageBitmap?>(PicCache[path], path) { value = PicCache[path] ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PicCache.load(ctx, path) } }; return img
 }
 object PicCache {
     private val cache = android.util.LruCache<String, ImageBitmap>(160)

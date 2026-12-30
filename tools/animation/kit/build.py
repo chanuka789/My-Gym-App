@@ -212,6 +212,7 @@ def bounds(s, m):
         R, pos, fr = s["world"][i]; P = np.array([pos[n] for n in RIG.names] + [pos["head"] + R["head"] @ A(0, .23, 0)]); lo = np.minimum(lo, P.min(0) - .06); hi = np.maximum(hi, P.max(0) + .06)
     return lo, hi
 
+FIT = None   # set by make.py: corrects the path of a movement, see reach.py
 def main(only=None, out=None):
     out = out or os.environ["SPOTTER_WORK"] + "/kitout"; os.makedirs(out + "/machines", exist_ok=True); os.makedirs(out + "/clips", exist_ok=True); cat = dict(joints=RIG.names, equipment=[], exercises=[]); bad_n = 0; done = {}
     for e in EX.values():
@@ -225,6 +226,7 @@ def main(only=None, out=None):
             done[e["eq"]] = m
             sc = setup_clip(m); open(f"{out}/clips/setup_{e['eq']}.bin", "wb").write(pack(sc, m)); P = np.vstack([np.vstack([v for g in n.geo.values() for v in g[0]]) @ np.diag(m.rest(k)[2]) @ m.rest(k)[1].T + m.rest(k)[0] for k, n in m.nodes.items() if n.geo and not n.optional] or [np.zeros((2, 3))])
             cat["equipment"].append(dict(id=q["id"], name=q["name"], group=q["group"], about=q["about"], setup=q["setup"], tags=q["tags"], solo=q["group"] not in ("Free weights", "Floor and warm-up"), nodes=list(m.nodes), adjusts=[dict(label=a["label"], pos=[round(float(x), 3) for x in a["pos"]]) for a in m.adjusts], lo=P.min(0).round(2).tolist(), hi=P.max(0).round(2).tolist()))
+        if FIT: FIT(e)
         m = done[e["eq"]]; s = sample(e, m); w = check(e, m, s); open(f"{out}/clips/{e['id']}.bin", "wb").write(pack(s, m)); sb = sample(e, m, e["bad"]); open(f"{out}/clips/{e['id']}_x.bin", "wb").write(pack(sb, m)); lo, hi = bounds(s, m)
         cat["exercises"].append({k: v for k, v in e.items() if k not in ("fn", "keys")} | dict(lo=lo.round(2).tolist(), hi=hi.round(2).tolist(), snd=sounds(e, m, s)))
         if w: bad_n += 1; print("!", e["id"], "|", "; ".join(w))

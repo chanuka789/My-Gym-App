@@ -24,6 +24,16 @@ if os.path.exists(S + "/stage/folds.pkl"):
         o["M"] = {f"c{k}": toB_(pull(b)) for k, b in enumerate(fo["B"])}
         if o["mat"] == "tee":
             Y_ = toY(o["P"]); up = np.clip((Y_[:, 1] - .98) / .12, 0, 1) * np.clip((1.47 - Y_[:, 1]) / .14, 0, 1); side = np.clip(1.15 - np.abs(Y_[:, 0]) / .20, 0, 1); front = np.clip((Y_[:, 2] + .06) / .08, 0, 1); o["M"]["breath"] = o["N"] * (.0085 * up * side * (.35 + .65 * front))[:, None] + np.array([[0, 0, .0035]]) * (up * side)[:, None]
+# ---- parts that are hidden by clothes become a little thinner, so they never come through the fabric when it moves
+st_ = lambda v, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
+def hidden(o):
+    P_ = o["P"]; z = P_[:, 2]; arm = np.abs(P_[:, 0]) > np.abs(ua["l"][0][0]) * .92; reach = np.linalg.norm(np.array(ua["l"][1]) - np.array(ua["l"][0]))
+    if o["mat"] == "limbs": return .0105 * np.maximum.reduce([st_((.80 - armt(P_)) * reach, -.012, .030) * arm * (z > 1.0), st_(-((P_ - [0, 0, NB]) @ unit(np.array([0, -.42, 1.]))), .004, .045) * (z > 1.2) * ~arm, st_(z - .510, -.012, .045) * (z < 1.2) * ~arm, st_(.190 - z, -.008, .016) * .45])
+    if o["mat"] == "under": return np.full(len(P_), .0095)
+    if o["mat"] == "shorts": return .0095 * st_(z, .835, .875)
+for o in OUT:
+    h_ = hidden(o)
+    if h_ is not None: print("hidden", o["name"] if "name" in o else o["mat"], (h_ > .001).sum(), "of", len(h_)); o["P"] = o["P"] - o["N"] * h_[:, None]
 # ---- write
 N0 = g0["nodes"]; sk = g0["skins"][0]; par = {c: i for i, d in enumerate(N0) for c in d.get("children", [])}; keep = [i for i, d in enumerate(N0) if "mesh" not in d]; re_ = {o: k for k, o in enumerate(keep)}; nodes = []
 for i in keep:

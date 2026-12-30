@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
         route.value = target(intent); setContent {
             val prefs by app.settings.prefs.collectAsStateWithLifecycle(null as Prefs?); val p = prefs ?: return@setContent Box(Modifier.fillMaxSize().background(if (isSystemInDarkTheme()) Color.Black else Color(0xFFE9E9ED)))
             val dark = isDark(p.theme); LaunchedEffect(dark) { val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView); bars.isAppearanceLightStatusBars = !dark; bars.isAppearanceLightNavigationBars = !dark; app.stage.theme(dark) }
+            // Android then also uses this theme for the first picture while the app starts
+            LaunchedEffect(p.theme) { getSystemService(android.app.UiModeManager::class.java)?.setApplicationNightMode(when (p.theme) { "light" -> android.app.UiModeManager.MODE_NIGHT_NO; "dark" -> android.app.UiModeManager.MODE_NIGHT_YES; else -> android.app.UiModeManager.MODE_NIGHT_AUTO }) }
             LaunchedEffect(p.quality) { app.stage.quality(runCatching { com.spotter.coach.three.Quality.valueOf(p.quality) }.getOrDefault(com.spotter.coach.three.Quality.Auto)) }; LaunchedEffect(p.sounds, p.soundVolume) { app.sounds.on.value = p.sounds; app.sounds.volume = p.soundVolume }
             LaunchedEffect(p.onboarded) { if (p.onboarded) { kotlinx.coroutines.delay(700); app.stage.prepare(); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.sounds.prepare() } } } // ready before the first 3D page is opened
             SpotterTheme(dark) { Root(app, p, route) }
@@ -63,9 +65,12 @@ fun NavHostController.tab(route: String) {
 }
 
 /** Screens lie on top of each other like cards. Going back moves the upper card away, and the back gesture moves it together with the finger. */
+/** The direction of the last page change. It is set when a change starts and read while it is drawn. */
+private object Way { var back = false }
+
 @Composable private fun AnimatedContentScope.Sheet(content: @Composable () -> Unit) {
-    val away by transition.animateFloat({ tween(340, easing = FastOutSlowInEasing) }, label = "away") { if (it == EnterExitState.Visible) 0f else 1f }
-    Box(Modifier.fillMaxSize().graphicsLayer { if (away > 0f) { shape = RoundedCornerShape((36 * minOf(1f, away * 6)).dp); clip = true; shadowElevation = 18.dp.toPx() } }.studio()) { content(); if (away > .001f) Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.20f * away)) }) }
+    val leaves = transition.targetState == EnterExitState.PostExit; val away by transition.animateFloat({ tween(340, easing = FastOutSlowInEasing) }, label = "away") { if (it == EnterExitState.Visible) 0f else 1f }
+    Box(Modifier.fillMaxSize().graphicsLayer { if (away > 0f && Way.back == leaves) { shape = RoundedCornerShape((36 * minOf(1f, away * 6)).dp); clip = true; shadowElevation = 18.dp.toPx() } }.studio()) { content(); if (away > .001f) Box(Modifier.fillMaxSize().drawBehind { if (Way.back != leaves) drawRect(Color.Black.copy(.20f * away)) }) }
 }
 
 @Composable fun Root(app: SpotterApp, p: Prefs, route: MutableStateFlow<String?>) {
@@ -79,9 +84,9 @@ fun NavHostController.tab(route: String) {
             fun tab(e: androidx.navigation.NavBackStackEntry) = TABS.indexOfFirst { it.route == e.destination.route }
             val go = tween<IntOffset>(380, easing = CubicBezierEasing(.22f, .9f, .24f, 1f)); val back = tween<IntOffset>(340, easing = FastOutSlowInEasing)
             NavHost(nav, "today", Modifier.fillMaxSize(),
-                enterTransition = { val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(go) { it } },
+                enterTransition = { Way.back = false; val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(go) { it } },
                 exitTransition = { if (tab(initialState) >= 0 && tab(targetState) >= 0) fadeOut(tween(130)) else slideOutHorizontally(go) { -it / 4 } },
-                popEnterTransition = { val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(back) { -it / 4 } },
+                popEnterTransition = { Way.back = true; val a = tab(initialState); val b = tab(targetState); if (a >= 0 && b >= 0) fadeIn(tween(240, 40)) + slideInHorizontally(tween(320, easing = LinearOutSlowInEasing)) { (if (b > a) 1 else -1) * it / 9 } else slideInHorizontally(back) { -it / 4 } },
                 popExitTransition = { if (tab(initialState) >= 0 && tab(targetState) >= 0) fadeOut(tween(130)) else slideOutHorizontally(back) { it } }) {
                 composable("today") { Sheet { TodayScreen(app, p, nav) } }
                 composable("guide") { Sheet { GuideScreen(app, nav) } }

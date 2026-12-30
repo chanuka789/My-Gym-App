@@ -44,7 +44,7 @@
     "o_wall_clock": {"tex": "o_wall_clock", "color": [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]], "tile": [1, 1], "look": [1, 1, 0, 1], "look2": [0, 0.45, 0, 0.3], "points": true}
   },
   "person": {
-    "face": {"kind": "skin", "tex": "face", "color": [0.6, 0.54, 0.52], "look": [1.0, 34, 0.34, -0.03], "look2": [0.42, 0.35, 0, 0], "scatter": [0.24, 0.08, 0.045]},
+    "face": {"kind": "skin", "tex": "face", "color": [0.6, 0.54, 0.52], "look": [0.68, 34, 0.26, 0.0], "look2": [0.42, 0.35, 0, 0], "scatter": [0.24, 0.08, 0.045]},
     "limbs": {"kind": "skin", "tex": "limbs", "color": [0.6, 0.54, 0.52], "look": [0.38, 30, 0.3, 0.02], "look2": [0.42, 0.3, 0, 0], "scatter": [0.24, 0.08, 0.045]},
     "tee": {"kind": "cloth", "tex": "tee", "weave": "sport", "color": [0.032, 0.032, 0.035], "sheen": [0.055, 0.055, 0.06], "look": [1.15, 42, 0.7, 0.02], "look2": [0.7, 0, 0, 0]},
     "shorts": {"kind": "cloth", "tex": "shorts", "weave": "stretch", "color": [0.02, 0.02, 0.022], "sheen": [0.055, 0.055, 0.06], "look": [1.0, 18, 0.5, -0.12], "look2": [0.4, 0, 0, 0]},

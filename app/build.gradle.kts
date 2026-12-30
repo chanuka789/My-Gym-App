@@ -21,8 +21,9 @@ android {
         applicationId = "com.spotter.coach"
         minSdk = 34
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "2.0.0"
+        manifestPlaceholders["openHttp"] = providers.gradleProperty("emulator").isPresent.toString() // the real app only uses https
         buildConfigField("boolean", "EMULATOR", providers.gradleProperty("emulator").isPresent.toString())
     }
 
@@ -48,8 +49,10 @@ android {
         }
     }
 
+    // Tests on the virtual phone only: it cannot read ASTC pictures. See tools/look/emulator_textures.py.
+    if (providers.gradleProperty("emulator").isPresent) sourceSets.getByName("release").assets.directories.add(rootProject.file("build/emulator-assets").path)
     buildFeatures { compose = true; buildConfig = true }
-    androidResources { noCompress += listOf("glb") }
+    androidResources { noCompress += listOf("glb", "ktx") } // the 3D engine reads them directly from the app file
     testOptions { unitTests { isIncludeAndroidResources = true; all { it.systemProperty("robolectric.graphicsMode", "NATIVE"); it.maxHeapSize = "3g"; it.systemProperty("roborazzi.test.record", "true"); it.systemProperty("shots", rootProject.layout.buildDirectory.dir("shots").get().asFile.path) } } }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }

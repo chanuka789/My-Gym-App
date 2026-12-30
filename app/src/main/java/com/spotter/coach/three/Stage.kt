@@ -65,7 +65,10 @@ class Stage(private val context: Context, private val jointNames: List<String>) 
 
     // ---------------------------------------------------------------- files
     private val early = ConcurrentHashMap<String, ByteBuffer>()
-    private fun read(path: String): ByteBuffer = context.assets.open(path).use { s -> val a = s.readBytes(); ByteBuffer.allocateDirect(a.size).order(ByteOrder.nativeOrder()).put(a).apply { flip() } }
+    /** Big files are stored without compression, so the phone uses them directly from the app file. This saves time and memory. Small ones are unpacked. */
+    private fun read(path: String): ByteBuffer =
+        runCatching { context.assets.openFd(path).use { f -> java.io.FileInputStream(f.fileDescriptor).channel.use { it.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, f.startOffset, f.length).load() } } }.getOrNull()?.order(ByteOrder.nativeOrder())
+            ?: context.assets.open(path).use { s -> val a = s.readBytes(); ByteBuffer.allocateDirect(a.size).order(ByteOrder.nativeOrder()).put(a).apply { flip() } }
     private fun bytes(path: String): ByteBuffer = early.remove(path) ?: read(path)
     private suspend fun fetch(paths: List<String>) = withContext(Dispatchers.IO) { paths.map { p -> async { early[p] = read(p) } }.awaitAll() }
 

@@ -30,10 +30,12 @@ class Cloth(private val nj: Int, private val joints: IntArray, private val frame
         for ((c, p) in parts.withIndex()) {
             for (i in 0 until p.f) y[i] = x[i] * p.scale[i]; p.out.fill(0f)
             for (i in 0 until p.n) { var d = 0f; val o = i * p.f; for (j in 0 until p.f) { val e = y[j] - p.centers[o + j]; d += e * e }; val w = exp(-d * p.width); if (w > 1e-5f) for (j in 0 until p.k) p.out[j] += w * p.rule[i * p.k + j] }
-            p.out.copyInto(if (c == 0) tee else shorts)
+            for (j in p.out.indices) p.out[j] = calm(p.out[j]); p.out.copyInto(if (c == 0) tee else shorts)
         }
     }
     companion object {
+        /** Unusual positions must not pull the fabric too far: large values are softly limited to 3.7. */
+        fun calm(v: Float): Float { val a = kotlin.math.abs(v); return if (a <= 2.5f) v else (2.5f + 1.2f * kotlin.math.tanh((a - 2.5f) / 1.2f)) * kotlin.math.sign(v) }
         fun read(b: ByteBuffer): Cloth {
             b.order(ByteOrder.LITTLE_ENDIAN); val nj = b.int; val nc = b.int; val ng = b.int; val idx = IntArray(nj + nc) { b.int }; val fr = FloatArray((nj + nc) * 8) { b.float }
             return Cloth(nj, idx, fr, List(ng) { val n = b.int; val f = b.int; val k = b.int; val w = b.float; Part(n, f, k, w, FloatArray(f) { b.float }, FloatArray(n * f) { b.float }, FloatArray(n * k) { b.float }) })
@@ -44,7 +46,8 @@ class Cloth(private val nj: Int, private val joints: IntArray, private val frame
 /** The small things that make a person look alive: blinking, eyes that move, breathing and effort in the face. */
 class Life(seed: Int = 7) {
     private val random = Random(seed); private var next = 1.6f; private var blinkAt = -1f; private var glance = .5f; private var tx = 0f; private var ty = 0f; private var clock = 0f
-    var blink = 0f; private set
+    /** 0 = wide open, 1 = closed. Relaxed lids are never completely open. */
+    var blink = LID; private set
     /** Air in the chest, 0..1. */
     var air = .4f; private set
     var mouth = 0f; private set
@@ -60,12 +63,13 @@ class Life(seed: Int = 7) {
     fun step(dt: Float, breath: Int, work: Float) {
         clock += dt; next -= dt; glance -= dt
         if (next <= 0 && blinkAt < 0) { blinkAt = 0f; next = 1.8f + random.nextFloat() * 4.2f }
-        if (blinkAt >= 0) { blinkAt += dt; val u = blinkAt / .19f; blink = if (u >= 1) 0f else if (u < .35f) smooth(u / .35f) else 1 - smooth((u - .35f) / .65f); if (u >= 1) blinkAt = -1f }
-        if (glance <= 0) { glance = .5f + random.nextFloat() * 2.4f; tx = (random.nextFloat() - .5f) * .20f; ty = (random.nextFloat() - .55f) * .10f }
+        if (blinkAt >= 0) { blinkAt += dt; val u = blinkAt / .19f; blink = LID + (1 - LID) * if (u >= 1) 0f else if (u < .35f) smooth(u / .35f) else 1 - smooth((u - .35f) / .65f); if (u >= 1) blinkAt = -1f }
+        if (glance <= 0) { glance = .5f + random.nextFloat() * 2.4f; tx = (random.nextFloat() - .5f) * .20f; ty = .055f + (random.nextFloat() - .5f) * .09f }
         val e = 1 - exp(-dt * 38f); eyeX += (tx - eyeX) * e; eyeY += (ty - eyeY) * e // eyes jump, they do not glide
         val goal = when (breath) { 0 -> 0f; 1 -> 1f; else -> .5f + .5f * sin(clock * 2.1f) }; air += (goal - air) * (1 - exp(-dt * if (breath == 0) 2.6f else 1.9f))
         mouth += ((if (breath == 0) .18f + .34f * work else .05f) - mouth) * (1 - exp(-dt * 6f)); effort += (work - effort) * (1 - exp(-dt * 3.2f))
         headX = .006f * sin(clock * .83f) + .004f * sin(clock * 1.9f + 1f); headY = .008f * sin(clock * .61f + 2f) + .004f * sin(clock * 1.37f)
     }
     private fun smooth(u: Float) = u * u * (3 - 2 * u)
+    private companion object { const val LID = .15f }
 }

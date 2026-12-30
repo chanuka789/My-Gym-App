@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 
 @Composable fun GuideScreen(app: SpotterApp, nav: NavHostController) {
     val c = app.catalog; var q by rememberSaveable { mutableStateOf("") }; var group by rememberSaveable { mutableStateOf<String?>(null) }; var mine by rememberSaveable { mutableStateOf(false) }
-    val notes by app.dao.machineNotes().collectAsStateWithLifecycle(emptyList()); val gym = notes.filter { it.inMyGym }.map { it.equipmentId }.toSet()
+    val notes by remember { app.dao.machineNotes() }.collectAsStateWithLifecycle(emptyList()); val gym = notes.filter { it.inMyGym }.map { it.equipmentId }.toSet()
     val list = remember(q, group, mine, gym) { c.search(q, group).filter { !mine || it.id in gym } }
     Page("Guide") {
         item { Row(Modifier.fillMaxWidth().glass(CircleShape).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) { Glyph(Ic.search, null, size = 20.dp, tint = Soft); Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 15.dp)) { androidx.compose.foundation.text.BasicTextField(q, { q = it }, Modifier.fillMaxWidth(), textStyle = T.body.copy(color = Ink), singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(Ink)); if (q.isEmpty()) Txt("Machine, exercise or muscle", T.body, Faint, max = 1) }; if (q.isNotEmpty()) Box(Modifier.size(48.dp).clip(CircleShape).clickable { q = "" }, Alignment.Center) { Glyph(Ic.close, "Clear", size = 18.dp) } } }
@@ -47,7 +47,7 @@ import kotlin.math.roundToInt
     }
 
 @Composable fun EquipmentScreen(app: SpotterApp, id: String, nav: NavHostController) {
-    val c = app.catalog; val e = c.eq(id) ?: return; val scope = rememberCoroutineScope(); val notes by app.dao.machineNotes().collectAsStateWithLifecycle(emptyList()); val n = notes.firstOrNull { it.equipmentId == id } ?: MachineNote(id)
+    val c = app.catalog; val e = c.eq(id) ?: return NotFound { nav.popBackStack() }; val scope = rememberCoroutineScope(); val notes by remember { app.dao.machineNotes() }.collectAsStateWithLifecycle(emptyList()); val n = notes.firstOrNull { it.equipmentId == id } ?: MachineNote(id)
     Page(e.name, back = { nav.popBackStack() }, bottom = 30, action = { RoundGlass(if (n.inMyGym) Ic.starOn else Ic.star, if (n.inMyGym) "Remove from my gym" else "Add to my gym") { scope.launch { app.dao.upsert(n.copy(inMyGym = !n.inMyGym)) } } }) {
         item { Pic(thumb("eq_${e.id}"), null, Modifier.fillMaxWidth().aspectRatio(1.35f).clip(RoundedCornerShape(28.dp))) }
         item { Txt(e.about, T.body, Soft) }
@@ -75,9 +75,9 @@ fun level(l: Int) = when (l) { 1 -> "Beginner"; 2 -> "Some practice"; else -> "A
 private val TABS = listOf("Set up", "Move", "Mistakes", "Muscles")
 
 @Composable fun ExerciseScreen(app: SpotterApp, id: String, nav: NavHostController) {
-    val c = app.catalog; val e = c.ex(id) ?: return; val q = c.eq(e.eq) ?: return; val scope = rememberCoroutineScope()
+    val c = app.catalog; val e = c.ex(id) ?: return NotFound { nav.popBackStack() }; val q = c.eq(e.eq) ?: return; val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(1) }; var wrong by rememberSaveable { mutableStateOf(true) }
-    val session by app.dao.activeSession().collectAsStateWithLifecycle(null); val notes by app.dao.machineNotes().collectAsStateWithLifecycle(emptyList()); val n = notes.firstOrNull { it.equipmentId == q.id } ?: MachineNote(q.id)
+    val session by remember { app.dao.activeSession() }.collectAsStateWithLifecycle(null); val notes by remember { app.dao.machineNotes() }.collectAsStateWithLifecycle(emptyList()); val n = notes.firstOrNull { it.equipmentId == q.id } ?: MachineNote(q.id)
     val recent by produceState(emptyList<SetEntry>(), id) { value = app.dao.recentSets(id) }; val prefs by app.settings.prefs.collectAsStateWithLifecycle(Prefs())
     val showSetup = tab == 0 && q.solo; val bad = tab == 2 && wrong
     val scene = remember(e, showSetup, bad) { sceneOf(e, q, if (showSetup) "setup" else if (bad) "mistake" else "move") }

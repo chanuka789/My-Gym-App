@@ -10,8 +10,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.spotter.coach.coach.Coach.trim
 import com.spotter.coach.data.Catalog
@@ -39,10 +44,13 @@ object Fmt {
 
 /** Screen with a large title and room for the floating bar. */
 @Composable fun Page(title: String, modifier: Modifier = Modifier, back: (() -> Unit)? = null, action: @Composable RowScope.() -> Unit = {}, bottom: Int = 116, content: LazyListScope.() -> Unit) =
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 10.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 10.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottom.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { if (back != null) { RoundGlass(Ic.back, "Back", onClick = back); Spacer(Modifier.width(14.dp)) }; Txt(title, if (back == null) T.hero else T.title, modifier = Modifier.weight(1f), max = 2); action() } }
         content()
     }
+
+/** Shown when a page asks for something that the app does not have, for example an old link. */
+@Composable fun NotFound(back: () -> Unit) = Page("Not found", back = back) { item { Card { Txt("This page is not in the app any more. Go back and choose another one.", T.body, Soft) } } }
 
 /** Fades the list out behind a floating button. */
 fun Modifier.fadeUp() = this.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Night.copy(0f), Night.copy(.86f), Night)))
@@ -52,15 +60,16 @@ fun Modifier.fadeUp() = this.background(androidx.compose.ui.graphics.Brush.verti
 @Composable fun ExerciseRow(c: Catalog, e: Exercise, sub: String, modifier: Modifier = Modifier, end: @Composable () -> Unit = { Glyph(Ic.more, null, size = 20.dp, tint = Faint) }, onClick: () -> Unit) =
     Card(modifier, onClick, 10.dp) { Row(verticalAlignment = Alignment.CenterVertically) { Thumb(thumb("ex_${e.id}")); Column(Modifier.weight(1f).padding(horizontal = 14.dp)) { Txt(c.title(e), T.strong, max = 2); Txt(sub, T.small, Soft, max = 2) }; end() } }
 
-/** Front and back figure with the working muscles in red. */
+/** Real muscles from the front and from the back. The working ones turn red, and their fibres stay visible. */
 @Composable fun BodyMap(main: List<String>, second: List<String>, modifier: Modifier = Modifier) {
-    val ctx = LocalContext.current; val have = remember { ctx.assets.list("muscles")?.toSet().orEmpty() }
+    val ctx = LocalContext.current; val have = remember { ctx.assets.list("muscles")?.toSet().orEmpty() }; val still = androidx.compose.ui.platform.LocalInspectionMode.current; val show = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }; LaunchedEffect(main, second) { show.snapTo(0f); show.animateTo(1f, androidx.compose.animation.core.tween(750)) }
     Row(modifier, Arrangement.SpaceEvenly) {
         listOf("front", "back").forEach { side ->
-            Box(Modifier.weight(1f).aspectRatio(640f / 980f)) {
-                Pic("muscles/${side}_base.webp", "$side of the body", Modifier.fillMaxSize(), ContentScale.Fit)
-                second.filter { "${side}_$it.webp" in have }.forEach { Pic("muscles/${side}_$it.webp", null, Modifier.fillMaxSize(), ContentScale.Fit, if (Pal.light) Color(0xFFF2878C) else Color(0xFFFF8A8E), .60f) }
-                main.filter { "${side}_$it.webp" in have }.forEach { Pic("muscles/${side}_$it.webp", muscleName(it), Modifier.fillMaxSize(), ContentScale.Fit, Color(0xFFE9222B), .92f) }
+            val parts = (second.filter { it !in main }.map { it to Color(0xFFFFA4A6) } + main.map { it to Color(0xFFFF3238) }).filter { "${side}_${it.first}.webp" in have }.map { (m, c) -> androidx.compose.runtime.key(m) { picture("muscles/${side}_$m.webp") } to c }; val base = picture("muscles/${side}_base.webp"); val label = "Body from the $side. " + main.joinToString { muscleName(it) }
+            androidx.compose.foundation.Canvas(Modifier.weight(1f).aspectRatio(.5f).graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.semantics { contentDescription = label }) {
+                val from = IntOffset(75, 0); val cut = IntSize(490, 980); val to = IntSize(size.width.toInt(), size.height.toInt()); val fine = androidx.compose.ui.graphics.FilterQuality.High
+                base?.let { drawImage(it, from, cut, dstSize = to, filterQuality = fine) }
+                for ((b, c) in parts) b?.let { drawImage(it, from, cut, dstSize = to, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(androidx.compose.ui.graphics.lerp(Color.White, c, show.value)), blendMode = androidx.compose.ui.graphics.BlendMode.Multiply, filterQuality = fine) }
             }
         }
     }

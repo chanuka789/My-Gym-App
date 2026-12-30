@@ -22,7 +22,7 @@ def _(p): return _lp(p, .17, .12, .12, .47, .775)
 def _(p): return _lp(p, .085, 0, .02, .52, .79)
 @ex("leg_press_calf", "leg_press_45", "Calf press", ["calves"], ["Put only the front of your feet on the lower edge of the plate.", "Keep your knees almost straight. Leave the safety handles in.", "Breathe out and push the plate with your toes.", "Return slowly until you feel a stretch in your calves."], ["Letting the feet slip off the plate. Move slowly.", "Bending the knees to help.", "Short, fast movements."], bad="half", reps="12-15", rest=60, level=2, view=-58)
 def _(p):
-    h = lerp(-16, 30, p); an = A(*LPH) + S45 * .812 + A(.10, 0, 0) - PU * .10; to = PU + A(.04, 0, 0); at = foot_at(an, to, -S45, h); P, parts = _lp(1); P.legs(Leg(at=at, toe=to, up=-S45, heel=h, pole=(.05, 1, -.3))); return P, {"sled": S45 * ((at - A(*LPH)) @ S45 - SOLE - .50)}
+    h = lerp(-16, 30, p); an = A(*LPH) + S45 * .836 + A(.10, 0, 0) - PU * .10; to = PU + A(.04, 0, 0); at = foot_at(an, to, -S45, h); P, parts = _lp(1); P.legs(Leg(at=at, toe=to, up=-S45, heel=h, pole=(.05, 1, -.3))); return P, {"sled": S45 * ((at - A(*LPH)) @ S45 - SOLE - .50)}
 
 # ------------------------------------------------------------------ seated leg press
 SLH = (0, .62, 0)

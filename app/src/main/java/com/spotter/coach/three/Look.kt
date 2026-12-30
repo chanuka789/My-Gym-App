@@ -30,6 +30,8 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
     private var sun = 0; private var grade: ColorGrading? = null; private var ibl: KTX1Loader.IndirectLightBundle? = null; private var sky: Skybox? = null
     var dark = true; private set
 
+    init { check(com.spotter.coach.BuildConfig.EMULATOR || Texture.isTextureFormatSupported(engine, Texture.InternalFormat.RGBA_ASTC_6x6)) { "This graphics chip cannot read ASTC pictures" } }
+
     private fun JsonObject.nums(k: String): FloatArray? = this[k]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
     /** A value can be the same in both themes, or [night, day]. */
     private fun JsonObject.pick(k: String): FloatArray? { val a = this[k]?.jsonArray ?: return null; return if (a.firstOrNull() is JsonArray) a[if (dark) 0 else 1].jsonArray.map { it.jsonPrimitive.float }.toFloatArray() else nums(k) }
@@ -87,20 +89,20 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
         val old = ibl; val b = KTX1Loader.createIndirectLight(engine, bytes(ibl(dark))); ibl = b
         b.indirectLight?.let { i -> i.intensity = l.num("iblPower", 1f); val a = Math.toRadians(l.num("iblTurn", 0f).toDouble()); val c = cos(a).toFloat(); val s = sin(a).toFloat(); i.setRotation(floatArrayOf(c, 0f, -s, 0f, 1f, 0f, s, 0f, c)); scene.indirectLight = i }
         old?.indirectLight?.let(engine::destroyIndirectLight); old?.cubemap?.let(engine::destroyTexture)
-        if (sky == null) { val s = Skybox.Builder().color(.02f, .02f, .022f, 1f).build(engine); sky = s; scene.skybox = s }
+        if (sky == null) { val s = Skybox.Builder().made { color(.02f, .02f, .022f, 1f).build(engine) }; sky = s; scene.skybox = s }
         if (sun != 0) { scene.remove(sun); engine.lightManager.destroy(sun); em.destroy(sun) }
         sun = em.create(); val d = l.nums("sun") ?: floatArrayOf(-.4f, -1f, -.5f); val n = hypot(hypot(d[0], d[1]), d[2]); val c = l.nums("sunColor") ?: floatArrayOf(1f, 1f, 1f)
-        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(c[0], c[1], c[2]).intensity(l.num("sunPower", 2f)).direction(d[0] / n, d[1] / n, d[2] / n).castShadows(true)
-            .shadowOptions(LightManager.ShadowOptions().apply { mapSize = if (quality == Quality.Saver) 1024 else 2048; shadowFar = 7.5f; normalBias = .5f; constantBias = .0008f; shadowBulbRadius = l.num("bulb", .1f); stable = false; lispsm = false }).build(engine, sun)
+        LightManager.Builder(LightManager.Type.DIRECTIONAL).made { color(c[0], c[1], c[2]).intensity(l.num("sunPower", 2f)).direction(d[0] / n, d[1] / n, d[2] / n).castShadows(true)
+            .shadowOptions(LightManager.ShadowOptions().apply { mapSize = if (quality == Quality.Saver) 1024 else 2048; shadowFar = 7.5f; normalBias = .5f; constantBias = .0008f; shadowBulbRadius = l.num("bulb", .1f); stable = false; lispsm = false }).build(engine, sun) }
         scene.addEntity(sun)
         val tone = when (l.text("tone")) { "ACES" -> ToneMapper.ACES(); "AGX" -> ToneMapper.Agx(); else -> ToneMapper.Filmic() }
-        val g = ColorGrading.Builder().quality(ColorGrading.QualityLevel.HIGH).toneMapper(tone).exposure(l.num("exposure", 0f)).contrast(l.num("contrast", 1f)).saturation(l.num("saturation", 1f)).build(engine)
+        val g = keep(tone) { ColorGrading.Builder().made { quality(ColorGrading.QualityLevel.HIGH).toneMapper(tone).exposure(l.num("exposure", 0f)).contrast(l.num("contrast", 1f)).saturation(l.num("saturation", 1f)).build(engine) } }
         view.colorGrading = g; grade?.let(engine::destroyColorGrading); grade = g; quality(quality)
     }
 
     /** Phones differ. "Auto" keeps 60 pictures per second by lowering the resolution for a moment when it is needed. */
     fun quality(q: Quality) {
-        val l = theme(); val saver = q == Quality.Saver; val high = q == Quality.High
+        val l = theme(); val saver = q == Quality.Saver || com.spotter.coach.BuildConfig.EMULATOR; val high = q == Quality.High
         view.setShadowType(if (saver) View.ShadowType.PCF else View.ShadowType.PCSS); view.antiAliasing = View.AntiAliasing.FXAA
         view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = !saver; sampleCount = 4 }
         view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = true; radius = .22f; power = 1.1f; intensity = 1f; resolution = if (high) 1f else .5f; quality = if (saver) View.QualityLevel.LOW else View.QualityLevel.MEDIUM; lowPassFilter = View.QualityLevel.MEDIUM; upsampling = View.QualityLevel.HIGH; bilateralThreshold = .04f }
@@ -111,6 +113,10 @@ internal class Look(private val engine: Engine, private val scene: Scene, privat
     }
     private companion object { val ZERO = floatArrayOf(0f, 0f, 0f) }
 }
+
+/** Android may clean up a helper object while the engine still reads it, and then the app would crash. This keeps the object until the work is done. */
+internal inline fun <T> keep(o: Any, work: () -> T): T = try { work() } finally { java.lang.ref.Reference.reachabilityFence(o) }
+internal inline fun <B : Any, T> B.made(work: B.() -> T): T = try { work() } finally { java.lang.ref.Reference.reachabilityFence(this) }
 
 /** How much power the 3D pictures may use. */
 enum class Quality { Auto, High, Saver }

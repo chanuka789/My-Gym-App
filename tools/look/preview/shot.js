@@ -8,7 +8,7 @@ const srv = http.createServer((q, s) => { const u = decodeURIComponent(q.url.spl
   await Promise.all(Object.values(groups).map(async g => {
     const p = await b.newPage({ viewport: { width: g[0].w || 720, height: g[0].h || 720 } }); p.on('pageerror', x => er.push(x.message.slice(0, 300))); p.on('console', m => { const t = m.text(); if (/error|warn|exceed|miss/i.test(t) && !/GPU stall|swiftshader/i.test(t)) er.push(t.slice(0, 260)) });
     await p.goto(`http://localhost:${srv.address().port}/`); await p.waitForFunction('window.ready'); let t0 = Date.now(); await p.evaluate(([w, h, t]) => boot(w, h, t), [g[0].w || 720, g[0].h || 720, g[0].theme || 'dark']); console.log('boot', Date.now() - t0, 'ms');
-    for (const j of g) { t0 = Date.now(); try { const r = await p.evaluate(`(async()=>{${j.js}; return snap(${j.frames || 2})})()`); fs.writeFileSync(`${out}/${j.name}.png`, Buffer.from(r.split(',')[1], 'base64')); console.log(j.name, Date.now() - t0, 'ms') } catch (x) { er.push(j.name + ': ' + x.message.slice(0, 400)) } }
+    for (const j of g) { t0 = Date.now(); try { const r = await p.evaluate(`(async()=>{${j.js}; const r = snap(${j.frames || 2}); ${j.after || ''}; return r})()`); fs.writeFileSync(`${out}/${j.name}.png`, Buffer.from(r.split(',')[1], 'base64')); if (!process.env.QUIET) console.log(j.name, Date.now() - t0, 'ms') } catch (x) { er.push(j.name + ': ' + x.message.slice(0, 400)) } }
     const miss = await p.evaluate('window.miss?[...window.miss]:[]'); if (miss.length) console.log('no material for', miss.join(' ')); await p.close()
   })); await b.close(); srv.close(); console.log([...new Set(er)].slice(0, 12).join('\n') || 'no errors')
 })();

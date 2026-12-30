@@ -25,7 +25,7 @@ open class SpotterApp : Application() {
     open val dao: SpotterDao by lazy { db.dao() }
     val settings by lazy { SettingsStore(this) }
     val health by lazy { Health(this) }
-    open val deepSeek: DeepSeek by lazy { DeepSeek() }
+    open val deepSeek: DeepSeek by lazy { if (BuildConfig.EMULATOR) DeepSeek("http://127.0.0.1:8787") else DeepSeek() } // tests on the virtual phone use a pretend server on the computer
     open suspend fun apiKey(): String? = settings.readApiKey()
     val rest = RestTimer()
     val workouts by lazy { Workouts(this) }
